@@ -1,1581 +1,1415 @@
- /*
-						  $ COMPUTER SCIENCE PROJECT $
-						  ****************************
+/*
+ * PHONE SHOP BILLING SYSTEM
+ * =========================
+ * A console-based billing and inventory management system
+ * for a smartphone shop.
+ *
+ * Modernized from legacy Turbo C++ to standard C++11.
+ * Fixes: buffer overflows, constructor errors, off-by-one bugs,
+ *        duplicate conditions, poor variable names, unsafe I/O,
+ *        recursive main() calls, and DOS-only APIs.
+ */
 
-						 SOFTWARE FOR A SMART PHONE SHOP
-						 ===============================
-*/
-#include<conio.h>
-#include<fstream.h>
-#include<stdio.h>
-#include<string.h>
-#include<process.h>
-#include<dos.h>
-#include<graphics.h>
-#include<iomanip.h>
-#include<stdlib.h>
+#include <iostream>
+#include <fstream>
+#include <cstring>
+#include <cstdlib>
+#include <cstdio>
+#include <iomanip>
+#include <ctime>
+#include <cctype>
+#include <climits>
+#include <limits>
 
+#ifdef _WIN32
+    #include <conio.h>
+    #include <windows.h>
+    void clearScreen() { system("cls"); }
+    void sleepMs(int ms) { Sleep(ms); }
+#else
+    #include <termios.h>
+    #include <unistd.h>
+    #include <strings.h>
+    #define strcmpi strcasecmp
+    void clearScreen() { system("clear"); }
+    void sleepMs(int ms) { usleep(ms * 1000); }
+    char getch() {
+        struct termios oldSettings, newSettings;
+        char ch;
+        tcgetattr(STDIN_FILENO, &oldSettings);
+        newSettings = oldSettings;
+        newSettings.c_lflag &= ~(ICANON | ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &newSettings);
+        ch = getchar();
+        tcsetattr(STDIN_FILENO, TCSANOW, &oldSettings);
+        return ch;
+    }
+#endif
 
-//CLASS FOR STORING DETAILS OF BILLING
-class billdet
- {double billno,cid,net;
-  int day,month,n;
-  float yr;
-  public:
-   billdet();                 //CONSTRUCTOR FOR CLASS BILLDET
-   void up_no()               //FUNCTION TO INCREASE THE NO OF PRODUCTS(n)
-	{n++;}
-   void dec_no()              //FUNCTION TO DECREASE THE NO OF PRODUCTS(n)
-	{n--;}
-   void null_no()             //FUNCTION FOR CHANGING VALUE(n) TO ZERO;
-	{n=0;}
-   void in_billno(double b)   //FUNCTION FOR UPDATING VALUE OF BILLNO(billno)
-	{billno=0;
-	 billno=b;}
-   void in_cid(double c)      //FUNCTION FOR UPDATING VALUE OF CUSTOMER ID(cid)
-	{cid=0;
-	 cid=c;}
-   void in_net(long double n) //FUNCTION FOR UPDATING THE VALUE OF NET AMOUNT(net)
-	{net=n;}
-   void insert();             //FUNCTION FOR INPUTTING DETAILS OF BILLDET
-   void display();            //FUNCTION FOR DISPLAYING DETAILS OF BILLDET
-   int ret_date()             //FUNCTION FOR RETURNING DATE(day)
-	{return day;}
-   int ret_month()            //FUNCTION FOR RETURNING MONTH(month)
-	{return month;}
-   float ret_yr()             //FUNCTION FOR RETURNING YEAR(yr)
-	{return yr;}
-   double ret_billno()        //FUNCTION FOR RETURNING BILLNO(billno)
-	{return billno;
-	}
-   int ret_no()
-	{return n;}
-   double ret_cid()
-	{return cid;}
-   long double ret_net()
-	{return net;}
- };
+using namespace std;
 
+// ============================================================
+// Constants
+// ============================================================
+const int MAX_STOCK_ITEMS     = 100;
+const int MAX_CART_ITEMS      = 10;
+const int MAX_BRAND_LEN       = 15;
+const int MAX_MODEL_LEN       = 25;
+const int MAX_NAME_LEN        = 25;
+const int MAX_ADDRESS_LEN     = 80;
+const int MAX_PHONE_LEN       = 12;
+const int PASSWORD_LEN        = 8;
+const int INITIAL_BILL_NUMBER = 101;
+const int INITIAL_CUSTOMER_ID = 101;
+const int MAX_LOGIN_ATTEMPTS  = 3;
+const int MAX_STOCK_RETRIES   = 3;
 
-//CONSTRUCTOR FOR CLASS BILLDET
-void billdet::billdet()
- {day=0;
-  month=0;
-  n=0;
-  yr=0;
-  net=0;
-  billno=101;
-  cid=101;
- }
+// Data file names
+const char BILL_FILE[]     = "BILL.dat";
+const char ITEMS_FILE[]    = "ITEMS.dat";
+const char CUSTOMER_FILE[] = "CUSTOMER.dat";
+const char PASSWORD_FILE[] = "PASSWORD.dat";
+const char TEMP1_FILE[]    = "TEMP1.dat";
+const char TEMP2_FILE[]    = "TEMP2.dat";
+const char TEMP_FILE[]     = "TEMP.dat";
 
+// Tracks whether startup sequence has been shown
+static bool isInitialized = false;
 
-//FUNCTION FOR INPUTTING DETAILS OF BILLING
-void billdet::insert()
- {cout<<"\n DATE: ";
-  cin>>day;
-  cout<<"\n MONTH: ";
-  cin>>month;
-  cout<<"\n YEAR: ";
-  cin>>yr;
- }
+// ============================================================
+// Utility: safe string input — replaces unsafe gets()
+// ============================================================
+void safeInput(char* buffer, int maxLen) {
+    cin.ignore(numeric_limits<streamsize>::max(), '\n');
+    cin.getline(buffer, maxLen);
+}
 
+// ============================================================
+// Utility: wait for any keypress
+// ============================================================
+void waitForKey() {
+    getch();
+}
 
-//FUNCTION FOR DISPLAYING DETAILS OF BILLING
-void billdet::display()
- {cout<<"\n\n\n DATE: "<<day<<"/"<<month<<"/"<<yr;
-  cout<<"\n\n BILL No: "<<billno;
-  cout<<"\n\n CUSTOMER ID: "<<cid;
-  cout<<"\n\n NO OF PRODUCTS: "<<n;
- }
+// ============================================================
+// Utility: prompt user for Y/N, return 'Y' or 'N'
+// ============================================================
+char promptYesNo(const char* prompt) {
+    char answer;
+    do {
+        cout << prompt;
+        cin >> answer;
+        answer = toupper((unsigned char)answer);
+    } while (answer != 'Y' && answer != 'N');
+    return answer;
+}
 
+// ============================================================
+// Utility: read a masked (starred) password from console
+// ============================================================
+void readMaskedPassword(char* buffer, int maxLen) {
+    int  idx = 0;
+    char ch;
+    while (idx < maxLen) {
+        ch = getch();
+        int ascii = (int)(unsigned char)ch;
+        if ((ascii == 8 || ascii == 127) && idx > 0) {  // backspace
+            cout << "\b \b";
+            idx--;
+        } else if (ascii == 13 || ascii == 10) {         // enter
+            break;
+        } else if (ascii >= 32 && ascii < 127) {         // printable char
+            buffer[idx] = ch;
+            cout << "*";
+            idx++;
+        }
+    }
+    buffer[idx] = '\0';
+}
 
-//CLASS FOR STORING DETAILS OF CUSTOMER
-class customer
- {double cid;
-  char name[25],add[80],ph[12];
-  public:
-   customer();                //CONSTRUCTOR FOR CLASS CUSTOMER
-   void in_cid(double c)     //FUNCTION FOR UPDATING CUSTOMER ID(cid)
-	{cid=0;
-	 cid=c;}
-   void input();              //FUNCTION FOR INPUTTING DETAILS OF BILLING
-   void input_mod();          //FUNCTION FOR MODIFYING VALUES OF CUSTOMER
-   void display();            //FUNCTION FOR DISPLAYING DETAILS OF BILLING
-   double ret_cid()           //FUNCTION FOR RETURNING CUSTOMER ID(cid)
-	{return cid;}
- };
+// ============================================================
+// CLASS: BillRecord — stores one billing transaction header
+// ============================================================
+class BillRecord {
+    double billNumber;
+    double customerId;
+    double netAmount;
+    int    billDay;
+    int    billMonth;
+    int    itemCount;
+    float  billYear;
 
+public:
+    BillRecord();
 
-//CONSTRUCTOR FOR CLASS CUSTOMER
-void customer::customer()
- {cid=101;
-  strcpy(name,"");
-  strcpy(add,"");
-  strcpy(ph,"");
- }
+    void incrementItemCount()           { itemCount++; }
+    void decrementItemCount()           { itemCount--; }
+    void resetItemCount()               { itemCount = 0; }
+    void setBillNumber(double num)      { billNumber = num; }
+    void setCustomerId(double id)       { customerId = id; }
+    void setNetAmount(long double amt)  { netAmount = (double)amt; }
 
+    void insertDate();
+    void display();
 
-//FUNCTION FOR INPUTING DETAILS OF CUSTOMER
-void customer::input()
- {cout<<"\n ENTER DETAILS OF CUSTOMER: ";
-  cout<<"\n\n NAME: ";
-  gets(name);
-  cout<<" ADDRESS: ";
-  gets(add);
-  cout<<" PHONE No: ";
-  gets(ph);
- }
+    int         getDay()        const { return billDay; }
+    int         getMonth()      const { return billMonth; }
+    float       getYear()       const { return billYear; }
+    double      getBillNumber() const { return billNumber; }
+    int         getItemCount()  const { return itemCount; }
+    double      getCustomerId() const { return customerId; }
+    long double getNetAmount()  const { return netAmount; }
+};
 
+BillRecord::BillRecord() {
+    billDay    = 0;
+    billMonth  = 0;
+    billYear   = 0;
+    itemCount  = 0;
+    netAmount  = 0;
+    billNumber = INITIAL_BILL_NUMBER;
+    customerId = INITIAL_CUSTOMER_ID;
+}
 
-//FUNCTION FOR MODIFYING VALUES OF CUSTOMER
-void customer::input_mod()
- {char ans;
-  cout<<"\n\n\n ENTER DETAILS OF CUSTOMER: ";
-  cout<<"\n\n NAME: ";
-  puts(name);
-  do
-   {cout<<"\n DO YOU WANT TO CHANGE(Y/N)? ";
-	cin>>ans;
-   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-  if(ans=='y'||ans=='Y')
-   {cout<<"\n ENTER NEW NAME: ";
-	gets(name);
-   }
-  cout<<"\n ADDRESS: ";
-  puts(add);
-  do
-   {cout<<"\n DO YOU WANT TO CHANGE(Y/N)? ";
-	cin>>ans;
-   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-  if(ans=='y'||ans=='Y')
-   {cout<<"\n ENTER NEW ADDRESS: ";
-	gets(add);
-   }
-  cout<<"\n PHONE No: ";
-  puts(ph);
-  do
-   {cout<<"\n DO YOU WANT TO CHANGE(Y/N)? ";
-	cin>>ans;
-   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-  if(ans=='y'||ans=='Y')
-   {cout<<"\n ENTER NEW PHONE No: ";
-	gets(ph);
-   }
- }
+void BillRecord::insertDate() {
+    cout << "\n DATE (DD):   "; cin >> billDay;
+    cout << "\n MONTH (MM):  "; cin >> billMonth;
+    cout << "\n YEAR (YYYY): "; cin >> billYear;
+}
 
+void BillRecord::display() {
+    cout << "\n\n DATE: "            << billDay << "/" << billMonth << "/" << billYear;
+    cout << "\n\n BILL No: "         << billNumber;
+    cout << "\n\n CUSTOMER ID: "     << customerId;
+    cout << "\n\n NO OF PRODUCTS: "  << itemCount;
+}
 
-//FUNCTION FOR DISPLAYING DETAILS OF CUSTOMER
-void customer::display()
- {cout<<"\n\n DETAILS OF THE CUSTOMER: ";
-  cout<<"\n\n CUSTOMER ID: "<<cid;
-  cout<<"\n\n NAME: ";
-  puts(name);
-  cout<<"\n ADDRESS: ";
-  puts(add);
-  cout<<"\n PHONE No: ";
-  puts(ph);
- }
+// ============================================================
+// CLASS: Customer — stores customer contact information
+// ============================================================
+class Customer {
+    double customerId;
+    char   customerName[MAX_NAME_LEN];
+    char   address[MAX_ADDRESS_LEN];
+    char   phoneNumber[MAX_PHONE_LEN];
 
+public:
+    Customer();
 
-//CLASS FOR STORING DETAILS OF ITEM
-class item
- {char brand[15];
-  char model[25];
-  int qty;
-  long double price;
-  public:
-   item();                    //CONSTRUCTOR FOR CLASS ITEM
-   void input();              //FUNCTION FOR INPURING DETAILS OF ITEM
-   void display();            //FUNCTION FOR DISPLAYING DETAILS OF ITEM
-   void modify(int q)         //FUNCTION FOR UPDATING VALUE OF QUANTITY(qty)
-	{qty+=q;}
-   void modifybill(int q)     //FUNCTION FOR UPDATING VALUE OF QUANTITY(qty)...while billing
-	{qty=q;}
-   char*ret_brand()           //FUNCTION FOR RETURNING THE VALUE OF BRAND(brand)
-	{return brand;}
-   char*ret_model()           //FUNCTION FOR RETURNING THE VALUE OF MODEL(model)
-	{return model;}
-   int ret_qty()              //FUNCTION FOR RETURNING THE VALUE OF QUANTITY(qty)
-	{return qty;}
-   long double ret_price()          //FUNCTION FOR RETURNING THE VALUE OF PRICE(price)
-	{return price;}
- };
+    void setId(double id) { customerId = id; }
+    void input();
+    void inputModify();
+    void display();
 
+    double getId() const { return customerId; }
+};
 
-//CONSTRUCTOR FOR CLASS ITEM
-void item::item()
- {strcpy(brand,"");
-  strcpy(model,"");
-  qty=0;
-  price=0;
- }
+Customer::Customer() {
+    customerId = INITIAL_CUSTOMER_ID;
+    strcpy(customerName, "");
+    strcpy(address, "");
+    strcpy(phoneNumber, "");
+}
 
+void Customer::input() {
+    cout << "\n ENTER DETAILS OF CUSTOMER:";
+    cout << "\n\n NAME:     ";
+    safeInput(customerName, MAX_NAME_LEN);
+    cout << " ADDRESS:  ";
+    safeInput(address, MAX_ADDRESS_LEN);
+    cout << " PHONE No: ";
+    safeInput(phoneNumber, MAX_PHONE_LEN);
+}
 
-//FUNCTION FOR INSERTING DETAILS OF ITEM
-void item::input()
- {cout<<"\n\n\n ENTER DETAILS OF ITEM: ";
-  cout<<"\n\n BRAND: ";
-  gets(brand);
-  cout<<"\n MODEL: ";
-  gets(model);
-  cout<<"\n PRICE: ";
-  cin>>price;
-  cout<<"\n QUANTITY: ";
-  cin>>qty;
- }
+void Customer::inputModify() {
+    cout << "\n\n CURRENT DETAILS:";
+    cout << "\n\n NAME: " << customerName;
+    if (promptYesNo("\n CHANGE NAME (Y/N)? ") == 'Y') {
+        cout << "\n ENTER NEW NAME: ";
+        safeInput(customerName, MAX_NAME_LEN);
+    }
+    cout << "\n ADDRESS: " << address;
+    if (promptYesNo("\n CHANGE ADDRESS (Y/N)? ") == 'Y') {
+        cout << "\n ENTER NEW ADDRESS: ";
+        safeInput(address, MAX_ADDRESS_LEN);
+    }
+    cout << "\n PHONE No: " << phoneNumber;
+    if (promptYesNo("\n CHANGE PHONE No (Y/N)? ") == 'Y') {
+        cout << "\n ENTER NEW PHONE No: ";
+        safeInput(phoneNumber, MAX_PHONE_LEN);
+    }
+}
 
+void Customer::display() {
+    cout << "\n\n CUSTOMER DETAILS:";
+    cout << "\n\n CUSTOMER ID: " << customerId;
+    cout << "\n\n NAME:        " << customerName;
+    cout << "\n ADDRESS:     " << address;
+    cout << "\n PHONE No:    " << phoneNumber;
+}
 
-//FUNCTION FOR DISPLAYING DETAILS OF ITEM
-void item::display()
- {cout<<"\n\n\n BRAND: "<<brand<<"\n\n MODEL: "<<model;
-  cout<<"\n\n PRICE: "<<price<<"\n\n QUANTITY: "<<qty<<"\n";
- }
+// ============================================================
+// CLASS: Item — stores product/inventory information
+// ============================================================
+class Item {
+    char        brandName[MAX_BRAND_LEN];
+    char        modelName[MAX_MODEL_LEN];
+    int         quantity;
+    long double unitPrice;
 
+public:
+    Item();
 
-//CLASS TO STORE PASSWORD
-class pass
- {char pw[8];
-  public:
-		 pass()               //CONSTRUCTOR FOR CLASS PASS
-		  {strcpy(pw,"");
-		  }
-		 void set_pass()
-		  {pw[8]='\0';}
-		 char*ret_pass()      //FUNCTION FOR RETURNIG VALUE OF PASSWORD(pw)
-		  {return pw;}
-		 void pass_input(char*p)
-		  {strcpy(pw,p);      //FUNCTION FOR UPDATING VALUE OF PASSWORD(pw)
-		   pw[8]='\0';
-		  }
-		 void pass_display()
-		  {puts(pw);}
- };
+    void input();
+    void display();
+    void adjustQuantity(int delta) { quantity += delta; }
+    void setQuantity(int qty)      { quantity = qty; }
 
-int imp=0;
+    char*       getBrand()    { return brandName; }
+    char*       getModel()    { return modelName; }
+    int         getQuantity() const { return quantity; }
+    long double getPrice()    const { return unitPrice; }
+};
 
+Item::Item() {
+    strcpy(brandName, "");
+    strcpy(modelName, "");
+    quantity  = 0;
+    unitPrice = 0;
+}
 
-//FUNCTION FOR BILLING
-void billing()
- {clrscr();
-  char ans,str[10],z1[25],z2[10];
-  int n=0,opt,j=0,a=1,t=1,q,fl=0,k=0,temp,m=0,u=0,d=0,x=15,y=0,p=0,e=0;
-  long double net=0;
-  double no,cid=0;
-  billdet b,b2;
-  item it,it1[100],it2[10],it3[10];
-  customer c;
-  ofstream fout1,fout2;
-  fstream fio1;
-  fio1.open("BILL.dat",ios::in|ios::out);
-  fstream fio2("ITEMS.dat",ios::in|ios::out);
-  fstream fio3("CUSTOMER.dat",ios::in|ios::app);
-  if(!fio1||!fio2||!fio3)
-   {cout<<"\n\n ERROR WHILE OPENNING FILE. PROGRAM TERMINATED.";
-	cout<<"\n\n\n PRESS ANY KEY......";
-	getch();
-	exit(0);
-   }
-  void main();
-  while(fio1.read((char*)&b,sizeof(billdet)))
-   {if(b.ret_cid()>=cid)
-	 {cid=b.ret_cid();}
-	for(int i=0;i<b.ret_no();i++)
-	 fio1.seekp(fio1.tellp()+sizeof(item));
-	e=1;
-   }
-  if(e==1)
-   {no=b.ret_billno()+1;
-	b.in_billno(no);
-	cid++;
-	b.in_cid(cid);
-	c.in_cid(cid);
-   }
-  b.null_no();
-  clrscr();
-  while(fio2.read((char*)&it1[n],sizeof(item)))
-   {n++;}
-  if(n==0)
-   {cout<<"\n\n NO TIEMS FOUND.";
-	cout<<"\n\n\n PRESS ANY KEY.....";
-	getch();
-   }
-  else
-   {do
-	 {cout<<"\n\n DO YOU WANT TO RETURN TO MAIN MENU(Y/N)? ";
-	  cin>>ans;
-	 }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-	if(ans=='y'||ans=='Y')
-	 {main();}
-	b.insert();
-	do
-	 {clrscr();
-	  k=0;
-	  fl=0;
-	  b.up_no();
-	  for(int i=0;i<n;i++)
-	   {fl=0;
-		j=i-1;
-		while(j>=0)
-		 {if(strcmpi(it1[j].ret_brand(),it1[i].ret_brand())==0)
-		   {fl=1;}
-		  j--;
-		 }
-		if(fl==0)
-		 {it2[k]=it1[i];
-		  k++;
-		  cout<<"\n\n "<<k<<". "<<it1[i].ret_brand();}
-	   }
-	  k=0;
-	  cout<<"\n\n\n ENTER THE BRAND NO: ";
-	  cin>>opt;
-	  strcpy(str,it2[opt-1].ret_brand());
-	  for(i=0;i<n;i++)
-	   {if(strcmpi(str,it1[i].ret_brand())==0)
-		 {it2[k]=it1[i];
-		  k++;
-		 }
-	   }
-	  clrscr();
-	  for(i=0;i<k;i++)
-	   {cout<<"\n\n "<<i+1<<". "<<it2[i].ret_model();}
-	  cout<<"\n\n\n ENTER MODEL NO: ";
-	  cin>>opt;
-	  fl=0;
-	  for(i=0;i<n;i++)
-	   {for(int j=0;j<k;j++)
-		 {if(strcmpi(it1[i].ret_brand(),it2[opt-1].ret_brand())==0)
-		   if(strcmpi(it1[i].ret_model(),it2[opt-1].ret_model())==0)
-			if(it1[i].ret_price()==it2[opt-1].ret_price())
-			 if(it1[i].ret_price()==it2[opt-1].ret_price())
-			  {opt=i;
-			   fl=1;
-			  }
-		 }
-		if(fl==1)
-		 {break;}
-	   }
-	  temp=0;
-	  d=3;
-	  do
-	   {temp=0;
-		cout<<"\n\n QUANTITY: ";
-		cin>>q;
-		if(it1[opt].ret_qty()<q)
-		 {cout<<"\n NOT ENOUGH STOCK. PLEASE REDUCE QUANTITY.";
-		  temp=1;
-		 }
-		d--;
-	   }while(temp==1||q==0||d==0);
-	  it3[m]=it1[opt];
-	  it3[m].modifybill(q);
-	  it3[m].display();
-	  m++;
-	  it1[opt].modify(0-q);
-	  do
-	   {cout<<"\n\n\n ANYMORE(Y/N)? ";
-		cin>>ans;
-	   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-	 }while(ans!='N'&&ans!='n');
-	do
-	 {clrscr();
-	  cout<<"\n\n\n NEW CUSTOMER(Y/N)? ";
-	  cin>>ans;
-	 }while(ans!='y'&&ans!='Y'&&ans!='n'&&ans!='N');
-	if(ans=='Y'||ans=='y')
-	 {c.input();}
-	else
-	 {if(ans=='n'||ans=='N')
-	   {while(p==0)
-		 {cout<<"\n\n ENTER CUSTOMER  ID: ";
-		  cin>>cid;
-		  while(fio3.read((char*)&c,sizeof(customer)))
-		   {if(cid==c.ret_cid())
-			 {b.in_cid(c.ret_cid());
-			  c.in_cid(c.ret_cid());
-			  c.display();
-			  getch();
-			  p=1;
-			  break;
-			 }
-		   }
-		  if(p==0)
-		   {cout<<"\n\n RECORD NOT FOUND...";
-			do
-			 {cout<<"\n\n NEW CUSTOMER(Y/N)? ";
-			  cin>>ans;
-			 }while(ans!='y'&&ans!='Y'&&ans!='n'&&ans!='N');
-			if(ans=='y'||ans=='Y')
-			 {p=1;
-			  c.input();
-			 }
-		   }
-		 }
-	   }
-	 }
-	clrscr();
-	cout<<"\n\n --------------------------------------------------------------------------";
-	cout<<"\n Sl No. | BRAND          | MODEL          | PRICE     | QUANTITY  | TOTAL";
-	cout<<"\n ====== | =====          | =====          | =====     | ========  | =====";
-	for(int i=0;i<m;i++)
-	 {a=1;
-	  t=1;
-	  cout<<"\n        |                |                |           |           |      ";
-	  cout<<"\n "<<i+1<<".";
-	  if(i>=10)
-	   {cout<<setw(6)<<"| ";}
-	  else
-	   {cout<<setw(7)<<"| ";}
-	  u=17-strlen(it3[i].ret_brand());
-	  cout<<it3[i].ret_brand();
-	  cout<<setw(u)<<"| ";
-	  u=15-strlen(it3[i].ret_model());
-	  cout<<it3[i].ret_model();
-	  x=15;
-	  if(u<0)
-	   {while(u!=0)
-		 {u++;
-		  cout<<"\b";
-		 }
-		cout<<"| ";
-		strcpy(z1,it3[i].ret_model());
-		while(x!=strlen(z1))
-		 {z2[y]=z1[x];
-		  y++;
-		  x++;
-		  z2[y]='\0';
-		 }
-	   }
-	  else
-	   {cout<<setw(u+2)<<"    | ";}
-	  cout<<it3[i].ret_price();
-	  while(it3[i].ret_price()/a>10)
-	   {t++;
-		a=a*10;
-	   }
-	  cout<<setw(12-t)<<"| ";
-	  t=1;
-	  a=1;
-	  cout<<it3[i].ret_qty();
-	  while(it3[i].ret_qty()/a>10)
-	   {t++;
-		a=a*10;
-	   }
-	  cout<<setw(12-t)<<"| ";
-	  cout<<it3[i].ret_price()*it3[i].ret_qty();
-	  net+=it3[i].ret_price()*it3[i].ret_qty();
-	  u=15-strlen(it3[i].ret_model());
-	  if(u<0)
-	   {cout<<"\n        |                | ";
-		cout<<z2;
-		u=strlen(z2);
-		while(u!=15)
-		 {cout<<" ";
-		  u++;
-		 }
-		cout<<"|           |           |      ";
-	   }
-	 }
-	cout<<"\n        |                |                |           |           |      ";
-	cout<<"\n --------------------------------------------------------------------------";
-	cout<<"\n                                      TOTLAL:             Rs."<<net<<"/-";
-	cout<<"\n --------------------------------------------------------------------------";
-	do
-	 {cout<<"\n\n REMOVE ANY PRODUCT(Y/N)? ";
-	  cin>>ans;
-	  do
-	   {if(ans=='y'||ans=='Y')
-		 {cout<<"\n\n ENTER THE NO: ";
-		  cin>>opt;
-		  for(int i=opt-1;i<m;i++)
-		   {it3[i]=it3[i+1];}
-		  m--;
-		  b.dec_no();
-		  cout<<"\n ANYMORE(Y/N)? ";
-		  cin>>ans;
-		 }
-	   }while(ans=='y'||ans=='Y');
-	 }while(ans!='y'&&ans!='n'&&ans!='Y'&&ans!='N');
-	clrscr();
-	net=0;
-	b.display();
-	cout<<"\n";
-	c.display();
-	cout<<"\n\n --------------------------------------------------------------------------";
-	cout<<"\n Sl No. | BRAND          | MODEL          | PRICE     | QUANTITY  | TOTAL";
-	cout<<"\n ====== | =====          | =====          | =====     | ========  | =====";
-	for(i=0;i<m;i++)
-	 {a=1;
-	  t=1;
-	  cout<<"\n        |                |                |           |           |      ";
-	  cout<<"\n "<<i+1<<".";
-	  if(i>=10)
-	   {cout<<setw(6)<<"| ";}
-	  else
-	   {cout<<setw(7)<<"| ";}
-	  u=17-strlen(it3[i].ret_brand());
-	  cout<<it3[i].ret_brand();
-	  cout<<setw(u)<<"| ";
-	  u=15-strlen(it3[i].ret_model());
-	  cout<<it3[i].ret_model();
-	  x=15;
-	  if(u<0)
-	   {while(u!=0)
-		 {u++;
-		  cout<<"\b";
-		 }
-		cout<<"| ";
-		strcpy(z1,it3[i].ret_model());
-		while(x!=strlen(z1))
-		 {z2[y]=z1[x];
-		  y++;
-		  x++;
-		  z2[y]='\0';
-		 }
-	   }
-	  else
-	   {cout<<setw(u+2)<<"    | ";}
-	  cout<<it3[i].ret_price();
-	  while(it3[i].ret_price()/a>10)
-	   {t++;
-		a=a*10;
-	   }
-	  cout<<setw(12-t)<<"| ";
-	  t=1;
-	  a=1;
-	  cout<<it3[i].ret_qty();
-	  while(it3[i].ret_qty()/a>10)
-	   {t++;
-		a=a*10;
-	   }
-	  cout<<setw(12-t)<<"| ";
-	  cout<<it3[i].ret_price()*it3[i].ret_qty();
-	  net+=it3[i].ret_price()*it3[i].ret_qty();
-	  u=15-strlen(it3[i].ret_model());
-	  if(u<0)
-	   {cout<<"\n        |                | ";
-		cout<<z2;
-		u=strlen(z2);
-		while(u!=15)
-		 {cout<<" ";
-		  u++;
-		 }
-		cout<<"|           |           |      ";
-	   }
-	 }
-	cout<<"\n        |                |                |           |           |      ";
-	cout<<"\n --------------------------------------------------------------------------";
-	cout<<"\n                                      TOTLAL:             Rs."<<net<<"/-";
-	cout<<"\n --------------------------------------------------------------------------";
-	b.in_net(net);
-	fio2.seekp(0,ios::beg);
-	fio1.close();
-	fio1.open("BILL.dat",ios::in|ios::out);
-	fout1.open("TEMP1.dat",ios::out);
-	while(fio1.read((char*)&b2,sizeof(b2)))
-	 {fout1.write((char*)&b2,sizeof(b2));
-	  for(int i=0;i<b2.ret_no();i++)
-	   {fio1.read((char*)&it,sizeof(item));
-		fout1.write((char*)&it,sizeof(item));
-	   }
-	 }
-	fout1.write((char*)&b,sizeof(b));
-	 for(i=0;i<m;i++)
-	  {fout1.write((char*)&it3[i],sizeof(item));}
-	fout2.open("TEMP2.dat",ios::out);
-	for(i=0;i<n;i++)
-	 {fout2.write((char*)&it1[i],sizeof(item));
-	 }
-	fio3.write((char*)&c,sizeof(customer));
-   }
-  fio1.close();
-  fio2.close();
-  fio3.close();
-  if(n!=0)
-   {fout1.close();
-	fout2.close();
-	remove("BILL.dat");
-	rename("TEMP1.dat","BILL.dat");
-	remove("ITEMS.dat");
-	rename("TEMP2.dat","ITEMS.dat");
-   }
-  getch();
- }
+void Item::input() {
+    cout << "\n\n ENTER DETAILS OF ITEM:";
+    cout << "\n\n BRAND:    ";
+    safeInput(brandName, MAX_BRAND_LEN);
+    cout << "\n MODEL:    ";
+    safeInput(modelName, MAX_MODEL_LEN);
+    cout << "\n PRICE:    "; cin >> unitPrice;
+    cout << "\n QUANTITY: "; cin >> quantity;
+}
 
+void Item::display() {
+    cout << "\n\n BRAND:    " << brandName;
+    cout << "\n\n MODEL:    " << modelName;
+    cout << "\n\n PRICE:    " << unitPrice;
+    cout << "\n\n QUANTITY: " << quantity << "\n";
+}
 
-//FUNCTION FOR STOCK ENTRY
-void stock()
- {int opt,ch1,ch2,n=0,j,q,fl=0,k,temp=0;
-  char ans,str[15],ch;
-  item it1[100],it2[10],it;
-  clrscr();
-  void main();
-  do
-  {
-  fstream fio("ITEMS.dat",ios::in|ios::app);
-  ofstream fout;
-  if(!fio)
-   {cout<<"\n\n ERROR WHILE OPENNING THE FILE. PROGRAM TERMINATED.";
-	cout<<"PRESS ANY KEY......";
-	getch();
-	exit(0);
-   }
-  cout<<"\n\n\n 1. NEW STOCK.";
-  cout<<"\n\n 2. REMOVE STOCK.";
-  cout<<"\n\n 3. RETURN TO MAIN MENU.";
-  cout<<"\n\n\n ENTER YOUR OPTION: ";
-  cin>>ch1;
-  switch(ch1)
-   {case 1:cout<<"\n\n\n 1. NEW PRODUCT.";
-		   cout<<"\n\n 2. ADD STOCK.";
-		   cout<<"\n\n\n\n ENTER YOUR OPTION: ";
-		   cin>>ch2;
-		   clrscr();
-		   switch(ch2)
-			{case 1:while(fio.read((char*)&it1[n],sizeof(item)))
-					 {n++;}
-					fout.open("TEMP.dat",ios::out);
-					for(int i=0;i<n;i++)
-					 {fout.write((char*)&it1[i],sizeof(it1[i]));}
-					do
-					 {item it2;
-					  clrscr();
-					  it2.input();
-					  do
-					   {cout<<"\n\n ARE YOU SURE(Y/N)? ";
-						cin>>ans;
-					   }while(ans!='y'&&ans!='n'&&ans!='Y'&&ans!='N');
-					  if(ans=='Y'||ans=='y')
-					   {fout.write((char*)&it2,sizeof(it2));}
-					  do
-					   {cout<<"\n\n\n ANYMORE(Y/N)? ";
-						cin>>ans;
-					   }while(ans!='y'&&ans!='n'&&ans!='Y'&&ans!='N');
-					 }while(ans=='y'||ans=='Y');
-					fio.close();
-					fout.close();
-					remove("ITEMS.dat");
-					rename("TEMP.dat","ITEMS.dat");
-					break;
-			 case 2:while(fio.read((char*)&it1[n],sizeof(item)))
-					 {n++;}
-					do
-					 {k=0;
-					  fl=0;
-					  for(int i=0;i<n;i++)
-					   {fl=0;
-						j=i-1;
-						while(j>=0)
-						 {if(strcmpi(it1[j].ret_brand(),it1[i].ret_brand())==0)
-						   {fl=1;}
-						  j--;
-						 }
-						if(fl==0)
-						 {it2[k]=it1[i];
-						  k++;
-						  cout<<"\n\n "<<k<<". "<<it1[i].ret_brand();}
-					   }
-					  k=0;
-					  cout<<"\n\n ENTER THE BRAND NO: ";
-					  cin>>opt;
-					  strcpy(str,it2[opt-1].ret_brand());
-					  for(i=0;i<n;i++)
-					   {if(strcmpi(str,it1[i].ret_brand())==0)
-						 {it2[k]=it1[i];
-						  k++;}
-					   }
-					  clrscr();
-					  for(i=0;i<k;i++)
-					   {cout<<"\n\n "<<i+1<<". "<<it2[i].ret_model();}
-					  cout<<"\n\n ENTER MODEL NO: ";
-					  cin>>opt;
-					  fl=0;
-					  for(i=0;i<n;i++)
-					   {for(int j=0;j<k;j++)
-						 {if(strcmpi(it1[i].ret_brand(),it2[opt-1].ret_brand())==0)
-						   if(strcmpi(it1[i].ret_model(),it2[opt-1].ret_model())==0)
-							if(it1[i].ret_price()==it2[opt-1].ret_price())
-							 if(it1[i].ret_price()==it2[opt-1].ret_price())
-							  {opt=i;
-							   fl=1;
-							  }
-						 }
-						if(fl==1)
-						 {break;}
-					   }
-					  it1[opt].display();
-					  cout<<"\n QUANTITY: ";
-					  cin>>q;
-					  it1[opt].modify(q);
-					  it1[opt].display();
-					  getch();
-					  do
-					   {cout<<"\n\n ANYMORE(Y/N)? ";
-						cin>>ans;
-					   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-					 }while(ans!='N'&&ans!='n');
-					fout.open("TEMP.dat",ios::out);
-					for(i=0;i<=n;i++)
-					 {fout.write((char*)&it1[i],sizeof(item));}
-					fio.close();
-					fout.close();
-					remove("ITEMS.dat");
-					rename("TEMP.dat","ITEMS.dat");
-					break;
-			 default:cout<<"\n\n INVALID ENTRY.";
-					 cout<<"\n\n\n PRESS ANY KEY......";
-					 fio.close();
-					 getch();
-			}
-		   break;
-	case 2:cout<<"\n\n 1. DELETE PRODUCT.";
-		   cout<<"\n\n 2. DECREASE STOCK.";
-		   cout<<"\n\n\n ENTER YOUR OPTION: ";
-		   cin>>ch2;
-		   switch(ch2)
-			{case 1:fout.open("TEMP.dat",ios::out);
-					while(fio.read((char*)&it1[n],sizeof(item)))
-					 {n++;}
-					do
-					 {k=0;
-					  fl=0;
-					  for(int i=0;i<n;i++)
-					   {fl=0;
-						j=i-1;
-						while(j>=0)
-						 {if(strcmpi(it1[j].ret_brand(),it1[i].ret_brand())==0)
-						   {fl=1;}
-						  j--;
-						 }
-						if(fl==0)
-						 {it2[k]=it1[i];
-						  k++;
-						  cout<<"\n\n "<<k<<". "<<it1[i].ret_brand();}
-					   }
-					  k=0;
-					  cout<<"\n\n ENTER THE BRAND NO: ";
-					  cin>>opt;
-					  strcpy(str,it2[opt-1].ret_brand());
-					  for(i=0;i<n;i++)
-					   {if(strcmpi(str,it1[i].ret_brand())==0)
-						 {it2[k]=it1[i];
-						  k++;}
-					   }
-					  clrscr();
-					  for(i=0;i<k;i++)
-					   {cout<<"\n\n "<<i+1<<". "<<it2[i].ret_model();}
-					  cout<<"\n\n ENTER MODEL NO: ";
-					  cin>>opt;
-					  fl=0;
-					  for(i=0;i<n;i++)
-					   {for(int j=0;j<k;j++)
-						 {if(strcmpi(it1[i].ret_brand(),it2[opt-1].ret_brand())==0)
-						   if(strcmpi(it1[i].ret_model(),it2[opt-1].ret_model())==0)
-							if(it1[i].ret_price()==it2[opt-1].ret_price())
-							 if(it1[i].ret_price()==it2[opt-1].ret_price())
-							  {opt=i;
-							   fl=1;
-							  }
-						 }
-						if(fl==1)
-						 {break;}
-					   }
-					  it1[opt].display();
-					  do
-					   {cout<<"\n\n ARE YOU SURE(Y/N)? ";
-						cin>>ans;
-					   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-					  if(ans=='y'||ans=='Y')
-					   {for(int i=opt;i<n;i++)
-						 {it1[i]=it1[i+1];}
-						n--;
-					   }
-					  do
-					   {cout<<"\n\n ANYMORE(Y/N)? ";
-						cin>>ans;
-					   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-					 }while(ans!='N'&&ans!='n');
-					for(int i=0;i<n;i++)
-					 {fout.write((char*)&it1[i],sizeof(item));}
-					fio.close();
-					fio.close();
-					remove("ITEMS.dat");
-					rename("TEMP.dat","ITEMS.dat");
-					break;
-			 case 2:fout.open("TEMP.dat",ios::app);
-					while(fio.read((char*)&it1[n],sizeof(item)))
-					 {n++;}
-					do
-					 {k=0;
-					  fl=0;
-					  for(int i=0;i<n;i++)
-					   {fl=0;
-						j=i-1;
-						while(j>=0)
-						 {if(strcmpi(it1[j].ret_brand(),it1[i].ret_brand())==0)
-						   {fl=1;}
-						  j--;
-						 }
-						if(fl==0)
-						 {it2[k]=it1[i];
-						  k++;
-						  cout<<"\n\n "<<k<<". "<<it1[i].ret_brand();}
-					   }
-					  k=0;
-					  cout<<"\n\n ENTER THE BRAND NO: ";
-					  cin>>opt;
-					  strcpy(str,it2[opt-1].ret_brand());
-					  for(i=0;i<n;i++)
-					   {if(strcmpi(str,it1[i].ret_brand())==0)
-						 {it2[k]=it1[i];
-						  k++;}
-					   }
-					  clrscr();
-					  for(i=0;i<k;i++)
-					   {cout<<"\n\n "<<i+1<<". "<<it2[i].ret_model();}
-					  cout<<"\n\n ENTER MODEL NO: ";
-					  cin>>opt;
-					  fl=0;
-					  for(i=0;i<n;i++)
-					   {for(int j=0;j<k;j++)
-						 {if(strcmpi(it1[i].ret_brand(),it2[opt-1].ret_brand())==0)
-						   if(strcmpi(it1[i].ret_model(),it2[opt-1].ret_model())==0)
-							if(it1[i].ret_price()==it2[opt-1].ret_price())
-							 if(it1[i].ret_price()==it2[opt-1].ret_price())
-							  {opt=i;
-							   fl=1;
-							  }
-						 }
-						if(fl==1)
-						 {break;}
-					   }
-					  it1[opt].display();
-					  getch();
-					  clrscr();
-					  temp=0;
-					  do
-					   {temp=0;
-						cout<<"\n QUANTITY: ";
-						cin>>q;
-						if(it1[opt].ret_qty()<q)
-						 {cout<<"\n NOT ENOUGH STOCK. PLEASE REDUCE QUANTITY.";
-						  temp=1;
-						 }
-					   }while(temp==1);
-					  getch();
-					  it1[opt].modify(0-q);
-					  it1[opt].display();
-					  getch();
-					  do
-					   {cout<<"\n\n ANYMORE(Y/N)? ";
-						cin>>ans;
-					   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-					 }while(ans!='N'&&ans!='n');
-					for(i=0;i<n;i++)
-					 {fout.write((char*)&it1[i],sizeof(item));}
-					fio.close();
-					fout.close();
-					remove("ITEMS.dat");
-					rename("TEMP.dat","ITEMS.dat");
-					break;
-			 default:cout<<"\n\n INVALID ENTRY.";
-					 cout<<"\n\n\n PRESS ANY KEY......";
-					 getch();
-					 fio.close();
-			}
-		   break;
-	case 3:main();
-		   break;
-	default:cout<<"\n\n\n INVALID ENTRY.";
-			cout<<"\n\n\n PRESS ANY KEY......";
-			getch();
-			fio.close();
-   }
-  do
-   {cout<<"\n\n DO YOU WISH TO CONTINUE(Y/N)? ";
-	cin>>ch;
-   }while(ch!='y'&&ch!='Y'&&ch!='N'&&ch!='n');
-  }while(ch!='N'&&ch!='n');
-  getch();
- }
+// ============================================================
+// CLASS: PasswordRecord — stores the access password
+// ============================================================
+class PasswordRecord {
+    char password[PASSWORD_LEN + 1];
 
+public:
+    PasswordRecord() { strcpy(password, ""); }
 
-//FUNCTION TO SEARCH FOR BILLING HISTORY BY DATE
-void billhistory()
- {clrscr();
-  void main();
-  int d1,d2,m1,m2,fl=0;
-  float y1,y2;
-  billdet b;
-  char ans;
-  do
-   {cout<<"\n\n DO YOU WANT TO RETURN TO MAIN MENU(Y/N)? ";
-	cin>>ans;
-   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-  if(ans=='y'||ans=='Y')
-   {main();}
-  clrscr();
-  ifstream fin("BILL.dat",ios::in);
-  cout<<"\n ENTER THE DATE SINCE YOU WANT THE DETAILS TO BE DISPLAYED";
-  cout<<"\n\n DATE: ";
-  cin>>d1;
-  cout<<"\n MONTH: ";
-  cin>>m1;
-  cout<<"\n YEAR: ";
-  cin>>y1;
-  cout<<"\n\n\n UPTO";
-  cout<<"\n\n DATE: ";
-  cin>>d2;
-  cout<<"\n MONTH: ";
-  cin>>m2;
-  cout<<"\n YEAR: ";
-  cin>>y2;
-  clrscr();
-  cout<<"\n BILLDETAILS:\n";
-  while(fin.read((char*)&b,sizeof(b)))
-   {fin.seekg(fin.tellg()+b.ret_no()*sizeof(item));
-	if(b.ret_yr()>=y1&&b.ret_yr()<=y2)
-	 {if(b.ret_month()>=m1&&b.ret_month()<=m2)
-	   {if(b.ret_date()>=d1&&b.ret_date()<=d2)
-		 {fl=1;
-		  b.display();
-		  cout<<"\n\n NET: Rs."<<b.ret_net()<<"/-";
-		 }
-	   }
-	 }
-   }
-  if(fl==0)
-   cout<<"\n\n NO PRODUCTS HAS BEEN BILLED.";
-  getch();
- }
+    void  nullTerminate()         { password[PASSWORD_LEN] = '\0'; }
+    char* getPassword()           { return password; }
+    void  setPassword(char* pwd)  {
+        strncpy(password, pwd, PASSWORD_LEN);
+        password[PASSWORD_LEN] = '\0';
+    }
+};
 
+// ============================================================
+// Utility: print bill table divider line
+// ============================================================
+void printTableDivider() {
+    cout << "\n --------------------------------------------------------------------------";
+}
 
+// ============================================================
+// Utility: print bill table header
+// ============================================================
+void printTableHeader() {
+    printTableDivider();
+    cout << "\n Sl No. | BRAND          | MODEL          | PRICE     | QUANTITY  | TOTAL";
+    cout << "\n ====== | =====          | =====          | =====     | ========  | =====";
+}
 
-//FUNCTION TO SEARCH DETAILS OF BILL, CUSTOMER
-void search_details()
- {clrscr();
-  void main();
-  char z1[25],z2[10];
-  int opt,a,t,u,x=0,y=0,fl=0;
-  double bill,cid;
-  long double net=0;
-  billdet b;
-  customer c;
-  item it;
-  ifstream fin;
-  cout<<"\n\n SEARCH DETAILS BY:";
-  cout<<"\n\n\n 1. BILLNO.";
-  cout<<"\n\n 2. CUSTOMER ID.";
-  cout<<"\n\n 3. RETURN TO MAIN MENU.";
-  cout<<"\n\n\n ENTER YOUR OPTION: ";
-  cin>>opt;
-  clrscr();
-  switch(opt)
-   {case 1:cout<<"\n\n ENTER BILLNO: ";
-		   cin>>bill;
-		   fin.open("BILL.dat",ios::in);
-		   while(fin.read((char*)&b,sizeof(b)))
-			{if(bill==b.ret_billno())
-			  {b.display();
-			   fl=1;
-			   cout<<"\n\n --------------------------------------------------------------------------";
-			   cout<<"\n Sl No. | BRAND          | MODEL          | PRICE     | QUANTITY  | TOTAL";
-			   cout<<"\n ====== | =====          | =====          | =====     | ========  | =====";
-			   for(int i=0;i<b.ret_no();i++)
-				{fin.read((char*)&it,sizeof(it));
-				 a=1;
-				 t=1;
-				 cout<<"\n        |                |                |           |           |      ";
-				 cout<<"\n "<<i+1<<".";
-				 if(i>=10)
-				  {cout<<"      | ";}
-				 else
-				  {cout<<setw(7)<<"| ";}
-				 u=17-strlen(it.ret_brand());
-				 cout<<it.ret_brand();
-				 cout<<setw(u)<<"| ";
-				 u=15-strlen(it.ret_model());
-				 cout<<it.ret_model();
-				 if(u<0)
-				  {while(u!=0)
-					{u++;
-					 cout<<"\b";
-					}
-				   cout<<"| ";
-				   x=15;
-				   strcpy(z1,it.ret_model());
-				   while(x!=strlen(z1))
-					{z2[y]=z1[x];
-					 y++;
-					 x++;
-					 z2[y]='\0';
-					}
-				  }
-				 else
-				  {cout<<setw(u+2)<<"    | ";}
-				 cout<<it.ret_price();
-				 while(it.ret_price()/a>10)
-				  {t++;
-				   a=a*10;
-				  }
-				 cout<<setw(12-t)<<"| ";
-				 t=1;
-				 a=1;
-				 cout<<it.ret_qty();
-				 while(it.ret_qty()/a>10)
-				  {t++;
-				   a=a*10;
-				  }
-				 cout<<setw(12-t)<<" | ";
-				 cout<<it.ret_price()*it.ret_qty();
-				 net+=it.ret_price()*it.ret_qty();
-				 u=15-strlen(it.ret_model());
-				 if(u<0)
-				  {cout<<"\n        |                | ";
-				   cout<<z2;
-				   u=strlen(z2);
-				   while(u!=15)
-					{u++;
-					 cout<<" ";
-					}
-				   cout<<"|           |           |      ";
-				  }
-				}
-			   cout<<"\n        |                |                |           |           |      ";
-			   cout<<"\n -------------------------------------------------------------------------";
-			   cout<<"\n                                      TOTLAL:             Rs."<<b.ret_net()<<"/-";
-			   cout<<"\n --------------------------------------------------------------------------";
-			   getch();
-			   break;
-			  }
-			 if(fl==0)
-			  {for(int i=0;i<b.ret_no();i++)
-			   fin.seekg(fin.tellg()+sizeof(item));
-			  }
-			}
-		   if(fl==0)
-			cout<<"\n\n NO RECORDS FOUND!!!!!.";
-		   fin.close();
-		   break;
-	case 2:cout<<"\n\n ENTER CUSTOMER ID: ";
-		   cin>>cid;
-		   fin.open("CUSTOMER.dat",ios::in);
-		   while(fin.read((char*)&c,sizeof(c)))
-			{if(cid==c.ret_cid())
-			  {c.display();
-			   fl=1;
-			   break;
-			  }
-			}
-		   if(fl==0)
-			cout<<"\n\n NO RECORDS FOUND!!!!!.";
-		   fin.close();
-		   if(fl==1)
-			{cout<<"\n\n\n PURCHASES: ";
-			 fin.open("BILL.dat",ios::in);
-			 while(fin.read((char*)&b,sizeof(b)))
-			  {if(cid==b.ret_cid())
-				{b.display();
-				 cout<<"\n\n NET: "<<b.ret_net();
-				}
-			   for(int i=0;i<b.ret_no();i++)
-				{fin.seekg(fin.tellg()+sizeof(item));}
-			  }
-			 fin.close();
-			}
-		   break;
-	case 3:main();
-		   break;
-	default:cout<<"\n\n INVALID ENTRY.";
-   }
-  getch();
- }
+// ============================================================
+// Utility: count decimal digits in a value (for column padding)
+// ============================================================
+int countDigits(long double value) {
+    int digits = 1;
+    long double base = 1;
+    while (value / base > 10) {
+        digits++;
+        base *= 10;
+    }
+    return digits;
+}
 
+// ============================================================
+// Utility: print one row of the bill table
+// ============================================================
+void printItemRow(int rowIndex, Item& item, long double& runningTotal) {
+    cout << "\n        |                |                |           |           |      ";
+    cout << "\n " << rowIndex + 1 << ".";
+    cout << (rowIndex >= 9 ? setw(6) : setw(7)) << "| ";
 
-//FUNCTION TO EDIT DETAILS OF CUSTOMER
-void cust_edit()
- {double cid;
-  customer c;
-  int fl=0;
-  char ans;
-  void main();
-  clrscr();
-  do
-   {cout<<"\n\n DO YOU WANT TO RETURN TO MAIN MENU(Y/N)? ";
-	cin>>ans;
-   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-  if(ans=='y'||ans=='Y')
-   {main();}
-  clrscr();
-  ifstream fin("CUSTOMER.dat",ios::in);
-  ofstream fout("TEMP.dat",ios::out);
-  clrscr();
-  cout<<"\n\n ENTER THE CUSTOMER ID: ";
-  cin>>cid;
-  while(fin.read((char*)&c,sizeof(c)))
-   {if(c.ret_cid()==cid&&fl==0)
-	 {cout<<"\n\n ENTER THE NEW DETAILS: ";
-	  c.input_mod();
-	  fl=1;
-	 }
-	fout.write((char*)&c,sizeof(c));
-   }
-  fin.close();
-  fout.close();
-  remove("CUSTOMER.dat");
-  rename("TEMP.dat","CUSTOMER.dat");
- }
+    // Brand column (up to 14 chars, padded to 16)
+    char brandBuf[MAX_BRAND_LEN];
+    strncpy(brandBuf, item.getBrand(), MAX_BRAND_LEN - 1);
+    brandBuf[MAX_BRAND_LEN - 1] = '\0';
+    int brandPad = 17 - (int)strlen(brandBuf);
+    cout << brandBuf;
+    cout << setw(brandPad > 1 ? brandPad : 1) << "| ";
 
+    // Model column (up to 14 chars, truncated if longer)
+    char modelBuf[MAX_MODEL_LEN];
+    strncpy(modelBuf, item.getModel(), MAX_MODEL_LEN - 1);
+    modelBuf[MAX_MODEL_LEN - 1] = '\0';
+    int modelLen = (int)strlen(modelBuf);
+    if (modelLen <= 14) {
+        cout << modelBuf;
+        cout << setw(15 - modelLen + 2) << "    | ";
+    } else {
+        char truncated[16];
+        strncpy(truncated, modelBuf, 14);
+        truncated[14] = '\0';
+        cout << truncated << "| ";
+    }
 
-//FUNCTION TO SEARCH FOR STOCK DETAILS
-void search_stdetails()
- {clrscr();
-  void main();
-  item it1[100],it2[10];
-  int j,opt,k=0,fl=0,n=0;
-  char str[10],ans;
-  do
-   {cout<<"\n\n DO YOU WANT TO RETURN TO MAIN MENU(Y/N)? ";
-	cin>>ans;
-   }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-  if(ans=='y'||ans=='Y')
-   {main();}
-  clrscr();
-  ifstream fin("ITEMS.dat",ios::in);
-  if(!fin)
-   {exit(0);}
-  while(fin.read((char*)&it1[n],sizeof(item)))
-   {n++;
-   }
-  for(int i=0;i<n;i++)
-   {fl=0;
-	j=i-1;
-	while(j>=0)
-	 {if(strcmpi(it1[j].ret_brand(),it1[i].ret_brand())==0)
-	   {fl=1;}
-	  j--;
-	 }
-	if(fl==0)
-	 {it2[k]=it1[i];
-	  k++;
-	  cout<<"\n\n "<<k<<". "<<it1[i].ret_brand();}
-   }
-  k=0;
-  cout<<"\n\n ENTER THE BRAND NO: ";
-  cin>>opt;
-  strcpy(str,it2[opt-1].ret_brand());
-  cout<<str;
-  for(i=0;i<n;i++)
-   {if(strcmpi(str,it1[i].ret_brand())==0)
-	 {it2[k]=it1[i];
-	  k++;
-	 }
-   }
-  clrscr();
-  for(i=0;i<k;i++)
-   {cout<<"\n\n "<<i+1<<". "<<it2[i].ret_model();}
-  cout<<"\n\n ENTER MODEL NO: ";
-  cin>>opt;
-  it2[opt-1].display();
-  cout<<"\n\n\n PRESS ANY KEY TO CONTINUE......";
-  getch();
- }
+    // Price column
+    long double price      = item.getPrice();
+    int         priceWidth = countDigits(price);
+    cout << price;
+    cout << setw(12 - priceWidth) << "| ";
 
+    // Quantity column
+    int qty      = item.getQuantity();
+    int qtyWidth = countDigits((long double)qty);
+    cout << qty;
+    cout << setw(12 - qtyWidth) << "| ";
 
-//FUNCTION TO DELETE PASSWORD
-void pass_del()
- {pass p;
-  char a,ans,pas1[8],pas2[8];
-  ifstream fin("PASSWORD.dat",ios::in);
-  fin.read((char*)&p,sizeof(pass));
-  fin.close();
-  p.set_pass();
-  cout<<"\n\n ENTER THE CURRENT PASSWORD: ";
-  for(int i=0;i<8;)
-   {pas1[i]=getch();
-	if(i==0)
-	 {a=pas1[i];}
-	if((int)pas1[i]==8&&i>0)
-	 {cout<<"\b \b";
-	  i--;
-	 }
-	else
-	 {cout<<"*";
-	  i++;
-	 }
-   }
-  ans='r';
-  pas1[8]='\0';
-  pas1[0]=a;
-  fin.close();
-  if(strcmp(pas1,p.ret_pass())==0)
-   {do
-	 {cout<<"\n\n\n ARE YOU SURE YOU WANT TO REMOVE PASSWORD(Y/N)? ";
-	  cin>>ans;
-	 }while(ans!='y'&&ans!='Y'&&ans!='N'&&ans!='n');
-	if(ans=='y'||ans=='Y')
-	 {cout<<"\n\n PASSWORD REMOVED....";
-	  remove("PASSWORD.dat");
-	 }
-   }
-  else
-   {cout<<"\n\n\n INCORRECT PASSWORD....";
-   }
- }
+    // Line total
+    long double lineTotal = price * qty;
+    cout << lineTotal;
+    runningTotal += lineTotal;
+}
 
+// ============================================================
+// Utility: let user pick a brand then model from inventory.
+// Populates uniqueBrands and uniqueBrandCount.
+// Returns index into inventory[], or -1 on bad selection.
+// ============================================================
+int selectItemFromInventory(Item inventory[], int inventoryCount,
+                            Item uniqueBrands[], int& uniqueBrandCount) {
+    uniqueBrandCount = 0;
 
-//FUNCTION FOR PASSWORD SETTINGS
-void password()
- {clrscr();
-  void main();
-  int opt,fl=1,t=0;
-  pass p,p1;
-  char pas1[8],pas2[8],ans,a,b;
-  ifstream fin("PASSWORD.dat",ios::in);
-  fin.read((char*)&p1,sizeof(pass));
-  fin.close();
-  fstream fio("PASSWORD.dat",ios::out|ios::in);
-  if(strcmp(p1.ret_pass(),"")==0)
-   {fl=0;}
-  if(fl==0)
-   {cout<<"\n\n 1. CREATE NEW PASSWORD.";
-	cout<<"\n\n 2. RETURN TO MAIN MENU.";}
-  else
-   {cout<<"\n\n 1. CHANGE PASSWORD.";
-	cout<<"\n\n 2. REMOVE PASSWORD.";
-	cout<<"\n\n 3. RETURN TO MAIN MENU.";}
-	cout<<"\n\n\n ENTER YOUR OPTION: ";
-	cin>>opt;
-   clrscr();
-   switch(opt)
-	{case 1:if(fl==0)
-			 {fio.close();
-			  remove("PASSWORD.dat");
-			  ofstream fout("PASSWORD.dat",ios::out);
-			  cout<<"\n\n\n ENTER THE NEW PASSWORD(8-digit): ";
-			  for(int i=0;i<8;)
-			   {pas1[i]=getch();
-				if(i==0)
-				 a=pas1[i];
-				if((int)pas1[i]==8&&i>0)
-				 {cout<<"\b \b";
-				  i--;
-				 }
-				else
-				 {cout<<"*";
-				  i++;}
-			   }
-			  pas1[8]='\0';
-			  cout<<"\n\n ENTER PASSWORD TO CONFIRM: ";
-			  for(i=0;i<8;)
-			   {pas2[i]=getch();
-				if(i==0)
-				 a=pas2[i];
-				if((int)pas2[i]==8&&i>0)
-				 {cout<<"\b \b";
-				  i--;}
-				else
-				 {cout<<"*";
-				  i++;}
-			   }
-			  pas2[8]='\0';
-			  pas1[0]=a;
-			  p.pass_input(pas1);
-			  for(int j=0;j<8;j++)
-			   {if(pas1[j]==pas2[j])
-				 {t++;}
-				else
-				 {t--;}
-			   }
-			  if(t>=7)
-			   {cout<<"\n\n\n PASSWORD CREATED....";
-				fout.write((char*)&p,sizeof(pass));
-			   }
-			  else
-			   {cout<<"\n\n\n PASSWORD NOT CREATED....";}
-				fout.close();
-				break;
-			 }
-			else
-			 {fl=0;
-			  cout<<"\n\n ENTER THE CURRENT PASSWORD: ";
-			  for(int i=0;i<8;)
-			   {pas1[i]=getch();
-				if(i==0)
-				 a=pas1[i];
-				if((int)pas1[i]==8&&i>0)
-				 {cout<<"\b \b";
-				  i--;}
-				else
-				 {cout<<"*";
-				  i++;}
-			   }
-			  pas1[8]='\0';
-			  pas1[0]=a;
-			  strcpy(pas2,p1.ret_pass());
-			  for(int j=0;j<8;j++)
-			   {if(pas1[j]==pas2[j])
-				 {t++;}
-				else
-				 {t--;}
-			   }
-			   {fl=1;}
-			  if(fl==1)
-			   {cout<<"\n\n\n\n ENTER THE NEW PASSWORD: ";
-			  for(int i=0;i<8;)
-			   {pas1[i]=getch();
-				if(i==0)
-				 a=pas1[i];
-				if((int)pas1[i]==8&&i>0)
-				 {cout<<"\b \b";
-				  i--;}
-				else
-				 {cout<<"*";
-				  i++;}
-			   }
-			  pas1[8]='\0';
-			  cout<<"\n\n ENTER THE NEW PASSWORD TO CONFIRM: ";
-			  for(i=0;i<8;)
-			   {pas2[i]=getch();
-				if(i==0)
-				 a=pas2[i];
-				if((int)pas2[i]==8&&i>0)
-				 {cout<<"\b \b";
-				  i--;}
-				else
-				 {cout<<"*";
-				  i++;}
-			   }
-			  pas2[8]='\0';
-			  pas1[0]=a;
-			  t=0;
-			  for(int j=0;j<8;j++)
-			   {if(pas1[j]==pas2[j])
-				 {t++;}
-				else
-				 {t--;}
-			   }
-			  if(t>=7)
-			   {p.pass_input(pas1);
-				p.set_pass();
-				cout<<"\n\n\n\n PASSWORD CHANGED..";
-				ofstream fout("TEMP.dat",ios::out);
-				fout.write((char*)&p,sizeof(p));
-				fio.close();
-				fout.close();
-				remove("PASSWORD.dat");
-				rename("TEMP.dat","PASSWORD.dat");
-			   }
-			  else
-			   {cout<<"\n\n PASSWORD NOT CHANGED..";}
-			 }
-			fio.close();
-			break;
-	case 2:if(fl==0)
-			{main();
-			 break;}
-		   else
-			{pass_del();
-			 main();
-			}
-		   break;
-	case 3:if(fl==0)
-			{cout<<"\n\n INVALID ENTRY..";}
-		   else
-			{main();
-			 break;};
-		   break;
-	default:cout<<"\n\n INVALID ENTRY..\n\n PRESS ANY KEY.....";
-   }
-  }
- getch();
-   clrscr();
-  }
+    // Build unique-brand list
+    for (int i = 0; i < inventoryCount; i++) {
+        bool isDuplicate = false;
+        for (int j = 0; j < i; j++) {
+            if (strcmpi(inventory[j].getBrand(), inventory[i].getBrand()) == 0) {
+                isDuplicate = true;
+                break;
+            }
+        }
+        if (!isDuplicate && uniqueBrandCount < MAX_CART_ITEMS) {
+            uniqueBrands[uniqueBrandCount] = inventory[i];
+            uniqueBrandCount++;
+            cout << "\n\n " << uniqueBrandCount << ". " << inventory[i].getBrand();
+        }
+    }
 
+    cout << "\n\n ENTER THE BRAND NUMBER: ";
+    int brandChoice;
+    cin >> brandChoice;
+    if (brandChoice < 1 || brandChoice > uniqueBrandCount) {
+        cout << "\n\n INVALID BRAND SELECTION.";
+        return -1;
+    }
 
+    // Build model list for chosen brand
+    char selectedBrand[MAX_BRAND_LEN];
+    strncpy(selectedBrand, uniqueBrands[brandChoice - 1].getBrand(), MAX_BRAND_LEN - 1);
+    selectedBrand[MAX_BRAND_LEN - 1] = '\0';
 
+    Item modelsForBrand[MAX_CART_ITEMS];
+    int  modelCount = 0;
 
-//FUNCTION TO CHECK IF PASSWORD IS RIGHT OR WRONG
-int pass_check()
- {pass p;
-  int i=3,t=0;
-  char pas[8];
-  ifstream fin("PASSWORD.dat",ios::in);
-  fin.read((char*)&p,sizeof(pass));
-  p.set_pass();
-  if(strcmpi(p.ret_pass(),"")==0)
-   {t=1;
-   }
-  else
-   {do
-	 {clrscr();
-	  cout<<"\n YOU HAVE GOT "<<i<<" CHANCES LEFT.";
-	  i--;
-	  cout<<"\n\n ENTER PASSWORD(8-digit): ";
-	  for(int j=0;j<8;)
-	   {pas[j]=getch();
-		if((int)pas[j]==8)
-		 {cout<<"\b \b";
-		  j--;}
-		else
-		 {cout<<"*";
-		  j++;}
-	   }
-	  pas[8]='\0';
-	  if(strcmp(pas,p.ret_pass())==0)
-	   {t=1;
-	   }
-	 }while(i!=0&&t!=1);
-   }
-  fin.close();
-  return t;
- }
+    clearScreen();
+    for (int i = 0; i < inventoryCount && modelCount < MAX_CART_ITEMS; i++) {
+        if (strcmpi(selectedBrand, inventory[i].getBrand()) == 0) {
+            modelsForBrand[modelCount] = inventory[i];
+            modelCount++;
+            cout << "\n\n " << modelCount << ". " << inventory[i].getModel();
+        }
+    }
 
+    cout << "\n\n ENTER MODEL NUMBER: ";
+    int modelChoice;
+    cin >> modelChoice;
+    if (modelChoice < 1 || modelChoice > modelCount) {
+        cout << "\n\n INVALID MODEL SELECTION.";
+        return -1;
+    }
 
-//LOADING
-void load_start()
- {randomize();
-  char s[80],s1[7][15];
-  int a,b,a2=4,b2=5;
-  clrscr();
-  textcolor(WHITE);
-  textbackground(RED);
-  strcpy(s,"WELCOME TO BILLING SOFTWARE");
-  strcpy(s1[0],"MAGENTA");
-  strcpy(s1[1],"LIGHTBLUE");
-  strcpy(s1[2],"RED");
-  strcpy(s1[3],"CYAN");
-  strcpy(s1[4],"LIGHTRED");
-  strcpy(s1[5],"");
-  strcpy(s1[6],"GREY");
-  for(int i=0;i<strlen(s);i++)
-   {do
-	 {do
-	   {a=random(7);
-	   }while(a==a2||a==b2);
-	  textcolor(*s1[a]);
-	  do
-	   {b=random(7);
-	   }while(b==b2||b==a2);
-	  textbackground(*s1[b]);
-	 }while(a==b);
-	a2=a;
-	b2=b;
-	clrscr();
-	cout<<"\n\n\n\n\n\n\n\n\t\t\t";
-	for(int j=0;j<=i;j++)
-	 {cout<<s[j];}
-	delay(200);
-   }
-  delay(1000);
- }
+    // Find the matching index in the original inventory array
+    for (int i = 0; i < inventoryCount; i++) {
+        if (strcmpi(inventory[i].getBrand(), modelsForBrand[modelChoice - 1].getBrand()) == 0 &&
+            strcmpi(inventory[i].getModel(),  modelsForBrand[modelChoice - 1].getModel())  == 0 &&
+            inventory[i].getPrice() == modelsForBrand[modelChoice - 1].getPrice()) {
+            return i;
+        }
+    }
+    return -1;
+}
 
+// ============================================================
+// FUNCTION: billing — handle a complete sales transaction
+// ============================================================
+void billing() {
+    clearScreen();
 
-//START OF VOID MAIN
-void main()
- {clrscr();
-  int ch,opt,fl=1,load=0;
-  char ans;
-  if(imp==0)
-   {textcolor(LIGHTGREEN);
-	textbackground(BLACK);
-	ch=pass_check();
-	if(ch==0)
-	 {cout<<"\n\n YOUR CHANCES ARE OVER.";
-	  cout<<"\n\n PROGRAM TERMINATED.\n\n PRESS ANY KEY.......";
-	  getch();
-	  exit(0);
-	 }
-	clrscr();
-	cout<<"\n\t\t\t LOADING PROJECT:  ";
-	load=10;
-	for(int i=1;i<10;i++)
-	 {cout<<load<<"%";
-	  delay(250);
-	  cout<<"\b\b\b";
-	  load=10*i;
-	 }
-	load_start();
-	textcolor(LIGHTCYAN);
-	textbackground(BLACK);
-	clrscr();
-	cout<<"\n\n\t\t\t COMPUTER SCIENCE PROJECT";
-	cout<<"\n\t\t\t ========================";
-	cout<<"\n\n\n\t        SCHOOL: RAJAGIRI PUBLIC SCHOOL, KALAMASSERY";
-	cout<<"\n\n\t        SUBJECT TEACHER: MS. ANJU JOSELINE";
-	cout<<"\n\n\t        BY: JOE PAUL THALIATH(24) AND JOE VITHAYATHIL(25)";
-	cout<<"\n\n\t        CLASS: XII-A";
-	cout<<"\n\n\t        YEAR: 2015-2016";
-	getch();
-	clrscr();
-	cout<<"\n\n\n WELCOME TO THE SMARTPHONE SHOP";
-	cout<<"\n ------------------------------";
-	cout<<"\n\n\n THIS PROJECT CAN BE USED FOR FOLLOWING PURPOSE:";
-	cout<<"\n\n\n\n 1. TO BILL ITEMS.";
-	cout<<"\n\n 2. TO MODIFY STOCK AT YOUR SHOP.";
-	cout<<"\n\n 3. TO EDIT DETAILS OF CUSTOMER.";
-	cout<<"\n\n 4. TO SEARCH FOR BILL DETAILS BY DATE.";
-	cout<<"\n\n 5. TO SEARCH FOR DETAILS USING BILLNO AND USING CUSTOMER ID.";
-	cout<<"\n\n 6. TO SEARCH FOR STOCK DETAILS.";
-	cout<<"\n\n 7. TO CHANGE PASSWORD SETTINGS.";
-	cout<<"\n\n\n\n\n PRESS ANY KEY TO CONTINUE....................";
-	getch();
-	imp++;
-   }
-  do
-   {textcolor(YELLOW);
-	textbackground(BLACK);
-	clrscr();
-	fl=1;
-	cout<<"\n\n\n\t\t\t\t MAIN MENU";
-	cout<<"\n\t\t\t\t =========";
-	cout<<"\n\n\n\n\n 1. BILL ITEMS.";
-	cout<<"\n\n 2. MODIFY STOCK AT YOUR SHOP.";
-	cout<<"\n\n 3. EDIT DETAILS OF CUSTOMER.";
-	cout<<"\n\n 4. SEARCH FOR BILL DETAILS BY DATE.";
-	cout<<"\n\n 5. SEARCH FOR DETAILS USING BILLNO AND USING CUSTOMER ID.";
-	cout<<"\n\n 6. SEARCH FOR STOCK DETAILS.";
-	cout<<"\n\n 7. CHANGE PASSWORD SETTINGS.";
-	cout<<"\n\n 8. EXIT.";
-	cout<<"\n\n\n ENTER YOUR OPTION: ";
-	cin>>opt;
-	switch(opt)
-	 {case 1:billing();
-			 break;
-	  case 2:stock();
-			 break;
-	  case 3:cust_edit();
-			 break;
-	  case 4:billhistory();
-			 break;
-	  case 5:search_details();
-			 break;
-	  case 6:search_stdetails();
-			 break;
-	  case 7:password();
-			 break;
-	  case 8:do
-			  {cout<<"\n\n\n ARE YOU SURE YOU WANT TO EXIT(Y/N)? ";
-			   cin>>ans;
-			  }while(ans!='y'&&ans!='Y'&&ans!='n'&&ans!='N');
-			 if(ans=='y'||ans=='Y')
-			  {	textcolor(LIGHTGREEN);
-				textbackground(BLACK);
-			   clrscr();
-			   cout<<"\n\n\n\t\tWAIT WHILE PROGRAM IS SAVING FILES";
-			   for(int i=0;i<8;i++)
-				{delay(400);
-				 cout<<".";
-				}
-			   textcolor(WHITE);
-			   textbackground(BLACK);
-			   clrscr();
-			   exit(0);}
-			 else
-			  {fl=1;}
-			 break;
-	  default:cout<<"\n\n\n INVALID ENTRY.";
-	 }
-   }while(fl==1);
- }
+    int         inventoryCount  = 0;
+    int         cartSize        = 0;
+    int         customerFound   = 0;
+    bool        hasExistingBill = false;
+    long double totalAmount     = 0;
+    double      customerId      = 0;
 
-//END OF THE PROGRAM
+    BillRecord currentBill, tempBill;
+    Item       inventory[MAX_STOCK_ITEMS];
+    Item       cartItems[MAX_CART_ITEMS];
+    Item       tempItem;
+    Customer   currentCustomer;
+
+    fstream billFile, itemsFile, customerFile;
+    billFile.open(BILL_FILE, ios::in | ios::out);
+    itemsFile.open(ITEMS_FILE, ios::in | ios::out);
+    customerFile.open(CUSTOMER_FILE, ios::in | ios::app);
+
+    if (!billFile || !itemsFile || !customerFile) {
+        cout << "\n\n ERROR: Unable to open required data files.";
+        cout << "\n\n Press any key to return...";
+        waitForKey();
+        if (billFile.is_open())     billFile.close();
+        if (itemsFile.is_open())    itemsFile.close();
+        if (customerFile.is_open()) customerFile.close();
+        return;
+    }
+
+    // Scan existing bills to find the latest bill number and customer ID
+    while (billFile.read((char*)&tempBill, sizeof(BillRecord))) {
+        if (tempBill.getCustomerId() >= customerId) {
+            customerId = tempBill.getCustomerId();
+        }
+        int itemsToSkip = tempBill.getItemCount();
+        if (itemsToSkip > 0) {
+            billFile.seekg(billFile.tellg() + streamoff(itemsToSkip * sizeof(Item)));
+        }
+        hasExistingBill = true;
+    }
+
+    if (hasExistingBill) {
+        currentBill.setBillNumber(tempBill.getBillNumber() + 1);
+        customerId++;
+        currentBill.setCustomerId(customerId);
+        currentCustomer.setId(customerId);
+    }
+    currentBill.resetItemCount();
+
+    clearScreen();
+
+    // Load inventory
+    while (inventoryCount < MAX_STOCK_ITEMS &&
+           itemsFile.read((char*)&inventory[inventoryCount], sizeof(Item))) {
+        inventoryCount++;
+    }
+
+    if (inventoryCount == 0) {
+        cout << "\n\n NO ITEMS FOUND IN INVENTORY.";
+        cout << "\n\n Press any key to return...";
+        waitForKey();
+        billFile.close(); itemsFile.close(); customerFile.close();
+        return;
+    }
+
+    if (promptYesNo("\n\n DO YOU WANT TO RETURN TO MAIN MENU (Y/N)? ") == 'Y') {
+        billFile.close(); itemsFile.close(); customerFile.close();
+        return;
+    }
+
+    currentBill.insertDate();
+
+    // Add items to cart
+    char addMore = 'Y';
+    while (addMore == 'Y' && cartSize < MAX_CART_ITEMS) {
+        clearScreen();
+        currentBill.incrementItemCount();
+
+        Item uniqueBrands[MAX_CART_ITEMS];
+        int  uniqueBrandCount = 0;
+
+        int selectedIdx = selectItemFromInventory(inventory, inventoryCount,
+                                                  uniqueBrands, uniqueBrandCount);
+        if (selectedIdx < 0) {
+            currentBill.decrementItemCount();
+            addMore = promptYesNo("\n\n ADD ANOTHER ITEM (Y/N)? ");
+            continue;
+        }
+
+        // Validate quantity with limited retries
+        int  quantity   = 0;
+        int  retries    = MAX_STOCK_RETRIES;
+        bool validQty   = false;
+        do {
+            cout << "\n\n QUANTITY: ";
+            cin >> quantity;
+            if (quantity <= 0) {
+                cout << "\n QUANTITY MUST BE A POSITIVE NUMBER.";
+            } else if (inventory[selectedIdx].getQuantity() < quantity) {
+                cout << "\n NOT ENOUGH STOCK. AVAILABLE: "
+                     << inventory[selectedIdx].getQuantity();
+                retries--;
+                if (retries == 0) {
+                    cout << "\n MAX RETRIES REACHED. SKIPPING ITEM.";
+                    currentBill.decrementItemCount();
+                    break;
+                }
+            } else {
+                validQty = true;
+            }
+        } while (!validQty && retries > 0);
+
+        if (validQty) {
+            cartItems[cartSize] = inventory[selectedIdx];
+            cartItems[cartSize].setQuantity(quantity);
+            cartItems[cartSize].display();
+            cartSize++;
+            inventory[selectedIdx].adjustQuantity(-quantity);
+        }
+
+        addMore = promptYesNo("\n\n\n ADD ANOTHER ITEM (Y/N)? ");
+    }
+
+    // Customer lookup / registration
+    clearScreen();
+    if (promptYesNo("\n\n\n IS THIS A NEW CUSTOMER (Y/N)? ") == 'Y') {
+        currentCustomer.input();
+    } else {
+        while (customerFound == 0) {
+            cout << "\n\n ENTER CUSTOMER ID: ";
+            cin >> customerId;
+            customerFile.seekg(0);
+            while (customerFile.read((char*)&currentCustomer, sizeof(Customer))) {
+                if (customerId == currentCustomer.getId()) {
+                    currentBill.setCustomerId(currentCustomer.getId());
+                    currentCustomer.display();
+                    waitForKey();
+                    customerFound = 1;
+                    break;
+                }
+            }
+            if (customerFound == 0) {
+                cout << "\n\n RECORD NOT FOUND.";
+                if (promptYesNo("\n\n REGISTER AS NEW CUSTOMER (Y/N)? ") == 'Y') {
+                    customerFound = 1;
+                    currentCustomer.input();
+                }
+            }
+        }
+    }
+
+    // Display draft bill
+    clearScreen();
+    totalAmount = 0;
+    printTableHeader();
+    for (int i = 0; i < cartSize; i++) {
+        printItemRow(i, cartItems[i], totalAmount);
+    }
+    cout << "\n        |                |                |           |           |      ";
+    printTableDivider();
+    cout << "\n                                      TOTAL:              Rs." << totalAmount << "/-";
+    printTableDivider();
+
+    // Optional item removal
+    if (promptYesNo("\n\n REMOVE ANY ITEM FROM BILL (Y/N)? ") == 'Y') {
+        do {
+            cout << "\n\n ENTER ITEM NUMBER TO REMOVE: ";
+            int removeIdx;
+            cin >> removeIdx;
+            if (removeIdx >= 1 && removeIdx <= cartSize) {
+                for (int i = removeIdx - 1; i < cartSize - 1; i++) {
+                    cartItems[i] = cartItems[i + 1];
+                }
+                cartSize--;
+                currentBill.decrementItemCount();
+            } else {
+                cout << "\n INVALID ITEM NUMBER.";
+            }
+        } while (promptYesNo("\n REMOVE ANOTHER ITEM (Y/N)? ") == 'Y');
+    }
+
+    // Final confirmed bill display
+    clearScreen();
+    totalAmount = 0;
+    currentBill.display();
+    cout << "\n";
+    currentCustomer.display();
+    printTableHeader();
+    for (int i = 0; i < cartSize; i++) {
+        printItemRow(i, cartItems[i], totalAmount);
+    }
+    cout << "\n        |                |                |           |           |      ";
+    printTableDivider();
+    cout << "\n                                      TOTAL:              Rs." << totalAmount << "/-";
+    printTableDivider();
+    currentBill.setNetAmount(totalAmount);
+
+    // Persist bill records — copy existing bills then append new one
+    billFile.close();
+    billFile.open(BILL_FILE, ios::in | ios::out);
+
+    ofstream tempBillOut(TEMP1_FILE, ios::out);
+    while (billFile.read((char*)&tempBill, sizeof(tempBill))) {
+        tempBillOut.write((char*)&tempBill, sizeof(tempBill));
+        int count = tempBill.getItemCount();
+        for (int i = 0; i < count; i++) {
+            billFile.read((char*)&tempItem, sizeof(Item));
+            tempBillOut.write((char*)&tempItem, sizeof(Item));
+        }
+    }
+    tempBillOut.write((char*)&currentBill, sizeof(currentBill));
+    for (int i = 0; i < cartSize; i++) {
+        tempBillOut.write((char*)&cartItems[i], sizeof(Item));
+    }
+
+    // Persist updated inventory
+    ofstream tempItemsOut(TEMP2_FILE, ios::out);
+    for (int i = 0; i < inventoryCount; i++) {
+        tempItemsOut.write((char*)&inventory[i], sizeof(Item));
+    }
+
+    // Save new/updated customer
+    customerFile.write((char*)&currentCustomer, sizeof(Customer));
+
+    billFile.close();
+    itemsFile.close();
+    customerFile.close();
+    tempBillOut.close();
+    tempItemsOut.close();
+
+    remove(BILL_FILE);
+    rename(TEMP1_FILE, BILL_FILE);
+    remove(ITEMS_FILE);
+    rename(TEMP2_FILE, ITEMS_FILE);
+
+    waitForKey();
+}
+
+// ============================================================
+// FUNCTION: stock — manage inventory (add/remove products)
+// ============================================================
+void stock() {
+    clearScreen();
+    char continueChoice = 'Y';
+
+    while (continueChoice == 'Y') {
+        int inventoryCount = 0;
+
+        fstream itemsFile(ITEMS_FILE, ios::in | ios::app);
+        if (!itemsFile) {
+            cout << "\n\n ERROR: Unable to open items file.";
+            cout << "\n\n Press any key to return...";
+            waitForKey();
+            return;
+        }
+
+        cout << "\n\n\n 1. NEW STOCK.";
+        cout << "\n\n 2. REMOVE STOCK.";
+        cout << "\n\n 3. RETURN TO MAIN MENU.";
+        cout << "\n\n\n ENTER YOUR OPTION: ";
+        int mainChoice;
+        cin >> mainChoice;
+
+        Item inventory[MAX_STOCK_ITEMS];
+        Item uniqueBrands[MAX_CART_ITEMS];
+        int  uniqueBrandCount = 0;
+
+        switch (mainChoice) {
+        case 1: {
+            cout << "\n\n\n 1. NEW PRODUCT.";
+            cout << "\n\n 2. ADD STOCK TO EXISTING PRODUCT.";
+            cout << "\n\n\n ENTER YOUR OPTION: ";
+            int subChoice;
+            cin >> subChoice;
+            clearScreen();
+
+            // Load current inventory
+            while (inventoryCount < MAX_STOCK_ITEMS &&
+                   itemsFile.read((char*)&inventory[inventoryCount], sizeof(Item))) {
+                inventoryCount++;
+            }
+
+            if (subChoice == 1) {
+                // Add a new product
+                ofstream tempOut(TEMP_FILE, ios::out);
+                for (int i = 0; i < inventoryCount; i++) {
+                    tempOut.write((char*)&inventory[i], sizeof(Item));
+                }
+                do {
+                    Item newItem;
+                    clearScreen();
+                    newItem.input();
+                    if (promptYesNo("\n\n CONFIRM ADD (Y/N)? ") == 'Y') {
+                        tempOut.write((char*)&newItem, sizeof(Item));
+                    }
+                } while (promptYesNo("\n\n ADD ANOTHER PRODUCT (Y/N)? ") == 'Y');
+                itemsFile.close();
+                tempOut.close();
+                remove(ITEMS_FILE);
+                rename(TEMP_FILE, ITEMS_FILE);
+
+            } else if (subChoice == 2) {
+                // Increase stock for an existing product
+                do {
+                    int selectedIdx = selectItemFromInventory(inventory, inventoryCount,
+                                                              uniqueBrands, uniqueBrandCount);
+                    if (selectedIdx >= 0) {
+                        inventory[selectedIdx].display();
+                        int additionalQty = 0;
+                        cout << "\n QUANTITY TO ADD: ";
+                        cin >> additionalQty;
+                        if (additionalQty > 0) {
+                            inventory[selectedIdx].adjustQuantity(additionalQty);
+                            inventory[selectedIdx].display();
+                        } else {
+                            cout << "\n QUANTITY MUST BE POSITIVE. NO CHANGE MADE.";
+                        }
+                        waitForKey();
+                    }
+                } while (promptYesNo("\n\n UPDATE ANOTHER ITEM (Y/N)? ") == 'Y');
+
+                ofstream tempOut(TEMP_FILE, ios::out);
+                for (int i = 0; i < inventoryCount; i++) {
+                    tempOut.write((char*)&inventory[i], sizeof(Item));
+                }
+                itemsFile.close();
+                tempOut.close();
+                remove(ITEMS_FILE);
+                rename(TEMP_FILE, ITEMS_FILE);
+
+            } else {
+                cout << "\n\n INVALID ENTRY.";
+                cout << "\n\n Press any key...";
+                itemsFile.close();
+                waitForKey();
+            }
+            break;
+        }
+
+        case 2: {
+            cout << "\n\n 1. DELETE PRODUCT.";
+            cout << "\n\n 2. DECREASE STOCK.";
+            cout << "\n\n\n ENTER YOUR OPTION: ";
+            int subChoice;
+            cin >> subChoice;
+
+            // Load current inventory
+            while (inventoryCount < MAX_STOCK_ITEMS &&
+                   itemsFile.read((char*)&inventory[inventoryCount], sizeof(Item))) {
+                inventoryCount++;
+            }
+
+            if (subChoice == 1) {
+                // Delete a product entirely
+                do {
+                    int selectedIdx = selectItemFromInventory(inventory, inventoryCount,
+                                                              uniqueBrands, uniqueBrandCount);
+                    if (selectedIdx >= 0) {
+                        inventory[selectedIdx].display();
+                        if (promptYesNo("\n\n CONFIRM DELETE (Y/N)? ") == 'Y') {
+                            for (int i = selectedIdx; i < inventoryCount - 1; i++) {
+                                inventory[i] = inventory[i + 1];
+                            }
+                            inventoryCount--;
+                        }
+                    }
+                } while (promptYesNo("\n\n DELETE ANOTHER PRODUCT (Y/N)? ") == 'Y');
+
+                ofstream tempOut(TEMP_FILE, ios::out);
+                for (int i = 0; i < inventoryCount; i++) {
+                    tempOut.write((char*)&inventory[i], sizeof(Item));
+                }
+                itemsFile.close();
+                tempOut.close();
+                remove(ITEMS_FILE);
+                rename(TEMP_FILE, ITEMS_FILE);
+
+            } else if (subChoice == 2) {
+                // Decrease stock for a product
+                do {
+                    int selectedIdx = selectItemFromInventory(inventory, inventoryCount,
+                                                              uniqueBrands, uniqueBrandCount);
+                    if (selectedIdx >= 0) {
+                        inventory[selectedIdx].display();
+                        waitForKey();
+                        clearScreen();
+                        int removeQty = 0;
+                        bool validQty = false;
+                        do {
+                            cout << "\n QUANTITY TO REMOVE: ";
+                            cin >> removeQty;
+                            if (removeQty <= 0) {
+                                cout << "\n QUANTITY MUST BE POSITIVE.";
+                            } else if (inventory[selectedIdx].getQuantity() < removeQty) {
+                                cout << "\n NOT ENOUGH STOCK. AVAILABLE: "
+                                     << inventory[selectedIdx].getQuantity();
+                            } else {
+                                validQty = true;
+                            }
+                        } while (!validQty);
+
+                        inventory[selectedIdx].adjustQuantity(-removeQty);
+                        inventory[selectedIdx].display();
+                        waitForKey();
+                    }
+                } while (promptYesNo("\n\n UPDATE ANOTHER ITEM (Y/N)? ") == 'Y');
+
+                ofstream tempOut(TEMP_FILE, ios::out);
+                for (int i = 0; i < inventoryCount; i++) {
+                    tempOut.write((char*)&inventory[i], sizeof(Item));
+                }
+                itemsFile.close();
+                tempOut.close();
+                remove(ITEMS_FILE);
+                rename(TEMP_FILE, ITEMS_FILE);
+
+            } else {
+                cout << "\n\n INVALID ENTRY.";
+                cout << "\n\n Press any key...";
+                itemsFile.close();
+                waitForKey();
+            }
+            break;
+        }
+
+        case 3:
+            itemsFile.close();
+            return;
+
+        default:
+            cout << "\n\n INVALID ENTRY.";
+            cout << "\n\n Press any key...";
+            itemsFile.close();
+            waitForKey();
+        }
+
+        continueChoice = promptYesNo("\n\n CONTINUE IN STOCK MANAGEMENT (Y/N)? ");
+    }
+
+    waitForKey();
+}
+
+// ============================================================
+// FUNCTION: billHistory — search billing records by date range
+// ============================================================
+void billHistory() {
+    clearScreen();
+
+    if (promptYesNo("\n\n DO YOU WANT TO RETURN TO MAIN MENU (Y/N)? ") == 'Y') {
+        return;
+    }
+
+    clearScreen();
+    int   startDay, endDay, startMonth, endMonth;
+    float startYear, endYear;
+    bool  recordFound = false;
+    BillRecord bill;
+
+    cout << "\n ENTER START DATE:";
+    cout << "\n\n DATE (DD):   "; cin >> startDay;
+    cout << "\n MONTH (MM):  "; cin >> startMonth;
+    cout << "\n YEAR (YYYY): "; cin >> startYear;
+
+    cout << "\n\n ENTER END DATE:";
+    cout << "\n\n DATE (DD):   "; cin >> endDay;
+    cout << "\n MONTH (MM):  "; cin >> endMonth;
+    cout << "\n YEAR (YYYY): "; cin >> endYear;
+
+    clearScreen();
+    cout << "\n BILLING HISTORY:\n";
+
+    ifstream billFile(BILL_FILE, ios::in);
+    while (billFile.read((char*)&bill, sizeof(bill))) {
+        int itemsToSkip = bill.getItemCount();
+        billFile.seekg(billFile.tellg() + streamoff(itemsToSkip * sizeof(Item)));
+        if (bill.getYear()  >= startYear  && bill.getYear()  <= endYear  &&
+            bill.getMonth() >= startMonth && bill.getMonth() <= endMonth &&
+            bill.getDay()   >= startDay   && bill.getDay()   <= endDay) {
+            recordFound = true;
+            bill.display();
+            cout << "\n\n NET: Rs." << bill.getNetAmount() << "/-";
+        }
+    }
+    billFile.close();
+
+    if (!recordFound) {
+        cout << "\n\n NO BILLING RECORDS FOUND FOR THE GIVEN DATE RANGE.";
+    }
+    waitForKey();
+}
+
+// ============================================================
+// FUNCTION: searchDetails — find records by bill no or customer ID
+// ============================================================
+void searchDetails() {
+    clearScreen();
+
+    cout << "\n\n SEARCH DETAILS BY:";
+    cout << "\n\n\n 1. BILL NUMBER.";
+    cout << "\n\n 2. CUSTOMER ID.";
+    cout << "\n\n 3. RETURN TO MAIN MENU.";
+    cout << "\n\n\n ENTER YOUR OPTION: ";
+    int searchType;
+    cin >> searchType;
+
+    clearScreen();
+    bool       recordFound = false;
+    BillRecord bill;
+    Customer   customer;
+    Item       item;
+    long double totalAmount = 0;
+
+    switch (searchType) {
+    case 1: {
+        double billNumber;
+        cout << "\n\n ENTER BILL NUMBER: ";
+        cin >> billNumber;
+
+        ifstream billFile(BILL_FILE, ios::in);
+        while (billFile.read((char*)&bill, sizeof(bill))) {
+            if (billNumber == bill.getBillNumber()) {
+                bill.display();
+                recordFound = true;
+                printTableHeader();
+                totalAmount = 0;
+                for (int i = 0; i < bill.getItemCount(); i++) {
+                    billFile.read((char*)&item, sizeof(Item));
+                    printItemRow(i, item, totalAmount);
+                }
+                cout << "\n        |                |                |           |           |      ";
+                printTableDivider();
+                cout << "\n                                      TOTAL:              Rs."
+                     << bill.getNetAmount() << "/-";
+                printTableDivider();
+                waitForKey();
+                break;
+            } else {
+                int itemsToSkip = bill.getItemCount();
+                if (itemsToSkip > 0) {
+                    billFile.seekg(billFile.tellg() + streamoff(itemsToSkip * sizeof(Item)));
+                }
+            }
+        }
+        billFile.close();
+
+        if (!recordFound) {
+            cout << "\n\n NO RECORDS FOUND.";
+        }
+        break;
+    }
+
+    case 2: {
+        double customerId;
+        cout << "\n\n ENTER CUSTOMER ID: ";
+        cin >> customerId;
+
+        ifstream customerFile(CUSTOMER_FILE, ios::in);
+        while (customerFile.read((char*)&customer, sizeof(customer))) {
+            if (customerId == customer.getId()) {
+                customer.display();
+                recordFound = true;
+                break;
+            }
+        }
+        customerFile.close();
+
+        if (!recordFound) {
+            cout << "\n\n NO RECORDS FOUND.";
+        } else {
+            cout << "\n\n\n PURCHASE HISTORY:";
+            ifstream billFile(BILL_FILE, ios::in);
+            while (billFile.read((char*)&bill, sizeof(bill))) {
+                if (customerId == bill.getCustomerId()) {
+                    bill.display();
+                    cout << "\n\n NET: Rs." << bill.getNetAmount() << "/-";
+                }
+                int itemsToSkip = bill.getItemCount();
+                if (itemsToSkip > 0) {
+                    billFile.seekg(billFile.tellg() + streamoff(itemsToSkip * sizeof(Item)));
+                }
+            }
+            billFile.close();
+        }
+        break;
+    }
+
+    case 3:
+        return;
+
+    default:
+        cout << "\n\n INVALID ENTRY.";
+    }
+
+    waitForKey();
+}
+
+// ============================================================
+// FUNCTION: editCustomer — modify an existing customer's details
+// ============================================================
+void editCustomer() {
+    clearScreen();
+
+    if (promptYesNo("\n\n DO YOU WANT TO RETURN TO MAIN MENU (Y/N)? ") == 'Y') {
+        return;
+    }
+
+    clearScreen();
+    double   customerId;
+    Customer customer;
+    bool     recordFound = false;
+
+    ifstream customerIn(CUSTOMER_FILE, ios::in);
+    ofstream tempOut(TEMP_FILE, ios::out);
+
+    cout << "\n\n ENTER THE CUSTOMER ID: ";
+    cin >> customerId;
+
+    while (customerIn.read((char*)&customer, sizeof(customer))) {
+        if (customer.getId() == customerId && !recordFound) {
+            cout << "\n\n ENTER THE NEW DETAILS:";
+            customer.inputModify();
+            recordFound = true;
+        }
+        tempOut.write((char*)&customer, sizeof(customer));
+    }
+
+    customerIn.close();
+    tempOut.close();
+    remove(CUSTOMER_FILE);
+    rename(TEMP_FILE, CUSTOMER_FILE);
+
+    if (!recordFound) {
+        cout << "\n\n CUSTOMER ID NOT FOUND.";
+        waitForKey();
+    }
+}
+
+// ============================================================
+// FUNCTION: searchStockDetails — view stock info for a product
+// ============================================================
+void searchStockDetails() {
+    clearScreen();
+
+    if (promptYesNo("\n\n DO YOU WANT TO RETURN TO MAIN MENU (Y/N)? ") == 'Y') {
+        return;
+    }
+
+    clearScreen();
+    Item inventory[MAX_STOCK_ITEMS];
+    int  inventoryCount = 0;
+
+    ifstream itemsFile(ITEMS_FILE, ios::in);
+    if (!itemsFile) {
+        cout << "\n\n ERROR: Unable to open items file.";
+        waitForKey();
+        return;
+    }
+
+    while (inventoryCount < MAX_STOCK_ITEMS &&
+           itemsFile.read((char*)&inventory[inventoryCount], sizeof(Item))) {
+        inventoryCount++;
+    }
+    itemsFile.close();
+
+    if (inventoryCount == 0) {
+        cout << "\n\n NO ITEMS IN INVENTORY.";
+        waitForKey();
+        return;
+    }
+
+    Item uniqueBrands[MAX_CART_ITEMS];
+    int  uniqueBrandCount = 0;
+
+    int selectedIdx = selectItemFromInventory(inventory, inventoryCount,
+                                              uniqueBrands, uniqueBrandCount);
+    if (selectedIdx >= 0) {
+        inventory[selectedIdx].display();
+        cout << "\n\n Press any key to continue...";
+        waitForKey();
+    } else {
+        cout << "\n\n ITEM NOT FOUND.";
+        waitForKey();
+    }
+}
+
+// ============================================================
+// FUNCTION: deletePassword — remove password protection
+// ============================================================
+void deletePassword() {
+    PasswordRecord storedPass;
+    char           inputPassword[PASSWORD_LEN + 1];
+
+    ifstream passFile(PASSWORD_FILE, ios::in);
+    passFile.read((char*)&storedPass, sizeof(PasswordRecord));
+    passFile.close();
+    storedPass.nullTerminate();
+
+    cout << "\n\n ENTER THE CURRENT PASSWORD: ";
+    readMaskedPassword(inputPassword, PASSWORD_LEN);
+
+    if (strcmp(inputPassword, storedPass.getPassword()) == 0) {
+        if (promptYesNo("\n\n\n CONFIRM REMOVE PASSWORD (Y/N)? ") == 'Y') {
+            remove(PASSWORD_FILE);
+            cout << "\n\n PASSWORD REMOVED.";
+        }
+    } else {
+        cout << "\n\n INCORRECT PASSWORD.";
+    }
+}
+
+// ============================================================
+// FUNCTION: passwordSettings — create / change / remove password
+// ============================================================
+void passwordSettings() {
+    clearScreen();
+
+    PasswordRecord storedPass, newPass;
+    char           password1[PASSWORD_LEN + 1];
+    char           password2[PASSWORD_LEN + 1];
+
+    ifstream passFileIn(PASSWORD_FILE, ios::in);
+    passFileIn.read((char*)&storedPass, sizeof(PasswordRecord));
+    passFileIn.close();
+    storedPass.nullTerminate();
+
+    bool hasPassword = (strcmp(storedPass.getPassword(), "") != 0);
+
+    if (!hasPassword) {
+        cout << "\n\n 1. CREATE NEW PASSWORD.";
+        cout << "\n\n 2. RETURN TO MAIN MENU.";
+    } else {
+        cout << "\n\n 1. CHANGE PASSWORD.";
+        cout << "\n\n 2. REMOVE PASSWORD.";
+        cout << "\n\n 3. RETURN TO MAIN MENU.";
+    }
+    cout << "\n\n\n ENTER YOUR OPTION: ";
+    int selection;
+    cin >> selection;
+    clearScreen();
+
+    switch (selection) {
+    case 1:
+        if (!hasPassword) {
+            // Create new password
+            remove(PASSWORD_FILE);
+            ofstream passFileOut(PASSWORD_FILE, ios::out);
+
+            cout << "\n\n ENTER NEW PASSWORD (up to " << PASSWORD_LEN << " characters): ";
+            readMaskedPassword(password1, PASSWORD_LEN);
+            cout << "\n\n CONFIRM PASSWORD: ";
+            readMaskedPassword(password2, PASSWORD_LEN);
+
+            if (strcmp(password1, password2) == 0) {
+                newPass.setPassword(password1);
+                passFileOut.write((char*)&newPass, sizeof(PasswordRecord));
+                cout << "\n\n PASSWORD CREATED.";
+            } else {
+                cout << "\n\n PASSWORDS DO NOT MATCH. PASSWORD NOT CREATED.";
+            }
+            passFileOut.close();
+        } else {
+            // Change existing password — verify current first
+            cout << "\n\n ENTER THE CURRENT PASSWORD: ";
+            readMaskedPassword(password1, PASSWORD_LEN);
+
+            if (strcmp(password1, storedPass.getPassword()) != 0) {
+                cout << "\n\n INCORRECT CURRENT PASSWORD.";
+                waitForKey();
+                break;
+            }
+
+            cout << "\n\n\n ENTER NEW PASSWORD (up to " << PASSWORD_LEN << " characters): ";
+            readMaskedPassword(password1, PASSWORD_LEN);
+            cout << "\n\n CONFIRM NEW PASSWORD: ";
+            readMaskedPassword(password2, PASSWORD_LEN);
+
+            if (strcmp(password1, password2) == 0) {
+                newPass.setPassword(password1);
+                newPass.nullTerminate();
+                ofstream tempOut(TEMP_FILE, ios::out);
+                tempOut.write((char*)&newPass, sizeof(PasswordRecord));
+                tempOut.close();
+                remove(PASSWORD_FILE);
+                rename(TEMP_FILE, PASSWORD_FILE);
+                cout << "\n\n PASSWORD CHANGED.";
+            } else {
+                cout << "\n\n PASSWORDS DO NOT MATCH. PASSWORD NOT CHANGED.";
+            }
+        }
+        break;
+
+    case 2:
+        if (!hasPassword) {
+            return;
+        } else {
+            deletePassword();
+            return;
+        }
+
+    case 3:
+        if (hasPassword) {
+            return;
+        } else {
+            cout << "\n\n INVALID ENTRY.";
+        }
+        break;
+
+    default:
+        cout << "\n\n INVALID ENTRY.";
+        cout << "\n\n Press any key...";
+    }
+
+    waitForKey();
+    clearScreen();
+}
+
+// ============================================================
+// FUNCTION: checkPassword — authenticate user at startup
+// Returns 1 if authenticated, 0 if too many failed attempts
+// ============================================================
+int checkPassword() {
+    PasswordRecord storedPass;
+    int  attemptsLeft    = MAX_LOGIN_ATTEMPTS;
+    bool isAuthenticated = false;
+    char inputPassword[PASSWORD_LEN + 1];
+
+    ifstream passFile(PASSWORD_FILE, ios::in);
+    passFile.read((char*)&storedPass, sizeof(PasswordRecord));
+    passFile.close();
+    storedPass.nullTerminate();
+
+    // No password set — allow access
+    if (strcmp(storedPass.getPassword(), "") == 0) {
+        return 1;
+    }
+
+    do {
+        clearScreen();
+        cout << "\n YOU HAVE " << attemptsLeft << " ATTEMPT(S) LEFT.";
+        attemptsLeft--;
+        cout << "\n\n ENTER PASSWORD (up to " << PASSWORD_LEN << " characters): ";
+        readMaskedPassword(inputPassword, PASSWORD_LEN);
+
+        if (strcmp(inputPassword, storedPass.getPassword()) == 0) {
+            isAuthenticated = true;
+        }
+    } while (attemptsLeft > 0 && !isAuthenticated);
+
+    return isAuthenticated ? 1 : 0;
+}
+
+// ============================================================
+// FUNCTION: showWelcomeScreen — brief startup animation
+// ============================================================
+void showWelcomeScreen() {
+    const char* welcomeText = "WELCOME TO THE PHONE SHOP BILLING SYSTEM";
+    clearScreen();
+    cout << "\n\n\n\n\n\n\n\n\t\t\t";
+    for (int i = 0; welcomeText[i] != '\0'; i++) {
+        cout << welcomeText[i] << flush;
+        sleepMs(40);
+    }
+    sleepMs(1000);
+}
+
+// ============================================================
+// MAIN — program entry point
+// ============================================================
+int main() {
+    clearScreen();
+
+    if (!isInitialized) {
+        int authResult = checkPassword();
+        if (authResult == 0) {
+            cout << "\n\n AUTHENTICATION FAILED: TOO MANY INCORRECT ATTEMPTS.";
+            cout << "\n\n PROGRAM TERMINATED. Press any key...";
+            waitForKey();
+            return 1;
+        }
+
+        clearScreen();
+        cout << "\n\t\t\t LOADING";
+        for (int i = 0; i < 10; i++) {
+            cout << "." << flush;
+            sleepMs(100);
+        }
+
+        showWelcomeScreen();
+
+        clearScreen();
+        cout << "\n\n\n WELCOME TO THE SMARTPHONE SHOP BILLING SYSTEM";
+        cout << "\n ----------------------------------------------";
+        cout << "\n\n AVAILABLE FEATURES:";
+        cout << "\n\n 1. BILL ITEMS.";
+        cout << "\n\n 2. MANAGE INVENTORY.";
+        cout << "\n\n 3. EDIT CUSTOMER DETAILS.";
+        cout << "\n\n 4. SEARCH BILLING HISTORY BY DATE.";
+        cout << "\n\n 5. SEARCH DETAILS BY BILL NUMBER OR CUSTOMER ID.";
+        cout << "\n\n 6. VIEW STOCK DETAILS.";
+        cout << "\n\n 7. PASSWORD SETTINGS.";
+        cout << "\n\n\n Press any key to continue...";
+        waitForKey();
+        isInitialized = true;
+    }
+
+    while (true) {
+        clearScreen();
+        cout << "\n\n\n\t\t\t\t MAIN MENU";
+        cout << "\n\t\t\t\t =========";
+        cout << "\n\n\n\n\n 1. BILL ITEMS.";
+        cout << "\n\n 2. MANAGE INVENTORY.";
+        cout << "\n\n 3. EDIT CUSTOMER DETAILS.";
+        cout << "\n\n 4. SEARCH BILLING HISTORY BY DATE.";
+        cout << "\n\n 5. SEARCH DETAILS BY BILL NUMBER OR CUSTOMER ID.";
+        cout << "\n\n 6. VIEW STOCK DETAILS.";
+        cout << "\n\n 7. PASSWORD SETTINGS.";
+        cout << "\n\n 8. EXIT.";
+        cout << "\n\n\n ENTER YOUR OPTION: ";
+        int menuChoice;
+        cin >> menuChoice;
+
+        switch (menuChoice) {
+        case 1: billing();            break;
+        case 2: stock();              break;
+        case 3: editCustomer();       break;
+        case 4: billHistory();        break;
+        case 5: searchDetails();      break;
+        case 6: searchStockDetails(); break;
+        case 7: passwordSettings();   break;
+        case 8:
+            if (promptYesNo("\n\n\n ARE YOU SURE YOU WANT TO EXIT (Y/N)? ") == 'Y') {
+                clearScreen();
+                cout << "\n\n\n\t\t SAVING AND EXITING";
+                for (int i = 0; i < 5; i++) {
+                    cout << "." << flush;
+                    sleepMs(200);
+                }
+                clearScreen();
+                return 0;
+            }
+            break;
+        default:
+            cout << "\n\n INVALID ENTRY.";
+            sleepMs(1000);
+        }
+    }
+
+    return 0;
+}
